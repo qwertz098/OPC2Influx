@@ -151,8 +151,7 @@ async def detect_history_buckets_of(cfg: InfluxTargetConfig) -> tuple[float, lis
     return await asyncio.to_thread(_sync_detect_history_buckets, cfg)
 
 
-def archive_task(main: str, bucket: HistoryBucketConfig, source: str = "",
-                 type_suffix: bool = False) -> tuple[str, str]:
+def archive_task(main: str, bucket: HistoryBucketConfig, source: str = "") -> tuple[str, str]:
     """(name, Flux) of the task that fills a history bucket. Every run writes,
     per window (the bucket's resolution):
     - the last value of every field, under the field's own name;
@@ -163,10 +162,6 @@ def archive_task(main: str, bucket: HistoryBucketConfig, source: str = "",
     Without source it reads the main bucket: the number fields are read once
     and shared by the three aggregates (picking them by type means InfluxDB has
     to load the values, and each further read would load them again).
-    With type_suffix (the target's "Type-safe field names": number fields end
-    in _float or _integer) they are picked by name instead. InfluxDB can do that
-    from its index and aggregate in the storage engine, so each aggregate reads
-    on its own and no raw values are loaded.
     With source (a finer history bucket whose task keeps the same fields) it
     reads that one instead, which holds far fewer values: the mean of the kept
     means, the minimum of the minima, the maximum of the maxima.
@@ -195,27 +190,6 @@ def archive_task(main: str, bucket: HistoryBucketConfig, source: str = "",
                 f'\nsrc()\n'
                 f'    |> filter(fn: (r) => r._field =~ /_{fn}$/)\n'
                 f'    |> {window.format(fn=fn)}\n'
-                f'    |> {to}\n'
-                f'    |> yield(name: "{fn}")\n'
-            )
-        return name, flux
-    if type_suffix:
-        flux = (
-            option
-            + f'src = () => from(bucket: {json.dumps(main)})\n'
-            f'    |> range(start: -task.every)\n\n'
-            f'numbers = () => src()\n'
-            f'    |> filter(fn: (r) => r._field =~ /_(float|integer)$/)\n\n'
-            f'src()\n'
-            f'    |> {window.format(fn="last")}\n'
-            f'    |> {to}\n'
-            f'    |> yield(name: "last")\n'
-        )
-        for fn in ("mean", "min", "max"):
-            flux += (
-                f'\nnumbers()\n'
-                f'    |> {window.format(fn=fn)}\n'
-                f'    |> map(fn: (r) => ({{r with _field: r._field + "_{fn}"}}))\n'
                 f'    |> {to}\n'
                 f'    |> yield(name: "{fn}")\n'
             )
@@ -275,7 +249,7 @@ def _sync_init_history_buckets(cfg: InfluxTargetConfig, buckets: list[HistoryBuc
                     done.append("a task already writes to it")
                     rich = any("_mean" in f for f in writers)
                 else:
-                    name, flux = archive_task(cfg.bucket, b, source=finer, type_suffix=cfg.type_suffix)
+                    name, flux = archive_task(cfg.bucket, b, source=finer)
                     rich = True
                     tasks_api.create_task(task_create_request=TaskCreateRequest(
                         org=cfg.org, flux=flux, status="active",

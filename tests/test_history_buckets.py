@@ -313,18 +313,3 @@ def test_kept_mean_min_max_win_where_they_exist_and_old_windows_still_show():
     assert merge_windows(rows) == [[0, 10.0, 9.0, 11.0], [900, 12.0, 2.0, 50.0]]
     assert merge_windows([(0, "last", 7.0), (0, "min", 7.0), (0, "max", 7.0), (0, "rmin", 1.0), (0, "rmax", 9.0)]) \
         == [[0, 7.0, 1.0, 9.0]]
-
-
-def test_archive_task_with_type_safe_field_names_picks_numbers_by_name():
-    from app.influxdb.bucket_admin import archive_task
-    medium = HistoryBucketConfig(bucket="medium", resolution_seconds=60)
-    flux = archive_task("raw", medium, type_suffix=True)[1]
-    assert "types" not in flux                                    # no look at every value's type
-    assert "numbers = () => src()\n    |> filter(fn: (r) => r._field =~ /_(float|integer)$/)" in flux
-    assert flux.count("numbers()\n    |> aggregateWindow(every: 1m") == 3     # own read per aggregate
-    assert 'r with _field: r._field + "_min"' in flux             # value_float → value_float_min, as History reads it
-    assert "src()\n    |> aggregateWindow(every: 1m, fn: last" in flux        # booleans and text: last value
-    assert history_buckets_text(detect_history_buckets("raw", {}, [flux])[1]) == "medium, 1m"
-    # fed from a finer bucket: the same either way
-    archive = HistoryBucketConfig(bucket="archive", resolution_seconds=900)
-    assert archive_task("raw", archive, "medium", True) == archive_task("raw", archive, "medium", False)
