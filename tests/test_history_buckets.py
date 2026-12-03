@@ -313,3 +313,18 @@ def test_kept_mean_min_max_win_where_they_exist_and_old_windows_still_show():
     assert merge_windows(rows) == [[0, 10.0, 9.0, 11.0], [900, 12.0, 2.0, 50.0]]
     assert merge_windows([(0, "last", 7.0), (0, "min", 7.0), (0, "max", 7.0), (0, "rmin", 1.0), (0, "rmax", 9.0)]) \
         == [[0, 7.0, 1.0, 9.0]]
+
+
+@pytest.mark.asyncio
+async def test_target_forms_explain_the_token_rights_and_carry_the_levels_table(async_client):
+    import app.main as main_mod
+    target = InfluxTargetConfig(id="hb5", url="http://x", token="t", bucket="raw",
+                                history_buckets=parse_history_buckets("medium, 1m, 365d"))
+    main_mod.app.state.runtime.config.influxdb.targets.append(target)
+    edit = (await async_client.get("/config/influxdb/hb5/edit")).text
+    assert 'data-history-levels data-target-id="hb5"' in edit
+    assert '<textarea name="history_buckets" hidden>medium, 1m, 365d</textarea>' in edit
+    for page in (edit, (await async_client.get("/config/influxdb")).text):
+        assert "What the token must be allowed to do" in page and "Smallest token for normal operation" in page
+    help_page = (await async_client.get("/help")).text
+    assert "What the token must be allowed to do" in help_page and "read buckets, read tasks" in help_page
