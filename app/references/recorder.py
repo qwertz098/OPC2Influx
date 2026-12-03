@@ -117,6 +117,10 @@ class ReferenceRecorder:
         label = signal_label(state, trig.subscription_id)
         comment = f"Auto: {label} {trig.condition} {trig.threshold} ({raw})"
         store.add_entry(table.id, await capture(state, table), comment=comment, ts=now, event=event, offset_s=0.0)
+        removed = store.prune_events(table.id, trig.keep_events)
+        if removed:
+            logger.info("Reference table %s: %d row(s) of old events removed (keeps %d events)",
+                        table.name, removed, trig.keep_events)
         state.add_alarm("info", "reference", f"{table.name}: event {event} captured ({comment[6:]})")
         logger.info("Reference table %s: event %s (%s)", table.name, event, comment)
         rows = side_rows(trig.post_seconds, trig.step_seconds)

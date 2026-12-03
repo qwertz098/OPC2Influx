@@ -287,3 +287,81 @@ async def test_restore_of_a_broken_backup_changes_nothing(async_client, tmp_conf
     r = await async_client.post("/config/restore", files={"file": ("b.zip", buf.getvalue(), "application/zip")})
     assert r.status_code == 400
     assert {p.name: p.read_bytes() for p in tmp_config_dir.glob("*.yaml")} == before
+
+
+# --- Second round ----------------------------------------------------------
+
+def test_out_of_range_value_is_not_clipped():
+    assert to_words(OutputPointConfig(data_type="int16"), 40000, "ABCD") is None
+    assert to_words(OutputPointConfig(data_type="int16"), 32767, "ABCD") == [32767]
+
+
+async def test_slow_mail_does_not_hold_up_the_check_loop(monkeypatch):
+    import app.alerting.smtp as smtp
+    monkeypatch.setattr(smtp, "DETACH_AFTER", 0.05)
+    done = []
+
+    async def slow_mail():
+        await asyncio.sleep(0.3)
+        done.append(True)
+    tasks: set = set()
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    await smtp.send_detached(tasks, slow_mail())
+    assert loop.time() - t0 < 0.25 and not done and len(tasks) == 1   # went on, mail still being sent
+    await asyncio.gather(*tasks)
+    assert done == [True] and not tasks
+
+
+async def test_failed_attribute_lookup_is_tried_again(tmp_path, monkeypatch):
+    import app.opcua.poller as poller
+    monkeypatch.setattr(poller, "LOOKUP_RETRY_SECONDS", 0)
+    srv = ServerConfig(id="s", display_name="S", endpoint_url="opc.tcp://x")
+    sub = SubscriptionConfig(server_id="s", node_id="ns=2;s=a")
+    cfg = AppConfig(servers=ServersConfig(servers=[srv]),
+                    subscriptions=SubscriptionsConfig(subscriptions=[sub]),
+                    influxdb=InfluxDBConfig(), alerts=AlertsConfig())
+    state = RuntimeState(config_dir=tmp_path, config=cfg)
+    calls = []
+
+    async def attrs(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise TimeoutError("first poll")
+        return {"unit": "bar"}
+
+    async def enqueue(**kw):
+        pass
+    mgr = SimpleNamespace(read_node_attributes=attrs, is_connected=lambda sid: True)
+    state.opcua_manager, state.influx_pool = mgr, SimpleNamespace(enqueue=enqueue)
+    engine = PollingEngine(state)
+    await engine._process_value(sub, 1.0, mgr)
+    assert ("s", "ns=2;s=a") not in engine._node_attrs_cache          # the failure is not remembered
+    await engine._process_value(sub, 2.0, mgr)
+    assert engine._node_attrs_cache[("s", "ns=2;s=a")] == {"unit": "bar"} and len(calls) == 2
+
+
+def test_prune_keeps_newest_events_and_manual_rows(tmp_path, monkeypatch):
+    from app.references import store
+    monkeypatch.setattr(store, "db_path", lambda: tmp_path / "ref.db")
+    store.add_entry("t", [], comment="by hand")
+    for event in (1, 2, 3):
+        store.add_entries("t", [(datetime.now(timezone.utc), [], -1.0),
+                                (datetime.now(timezone.utc), [], 0.0)], event=event)
+    assert store.prune_events("t", 0) == 0                 # 0 keeps everything
+    assert store.prune_events("t", 2) == 2                 # the two rows of event 1
+    rows = store.list_entries("t")
+    assert sorted({e.event for e in rows if e.event}) == [2, 3]
+    assert any(e.event is None and e.comment == "by hand" for e in rows)
+    assert len(store.list_entries("t", limit=3)) == 3
+
+
+async def test_toggle_marks_manual_disable(async_client, tmp_config_dir):
+    from app.main import app
+    state = app.state.runtime
+    sub = SubscriptionConfig(server_id="s", node_id="ns=2;s=m", source_folder_id="w")
+    state.config.subscriptions.subscriptions.append(sub)
+    await async_client.post(f"/subscriptions/{sub.id}/toggle")
+    assert sub.enabled is False and sub.manually_disabled is True      # the scanner leaves it off
+    await async_client.post(f"/subscriptions/{sub.id}/toggle")
+    assert sub.enabled is True and sub.manually_disabled is False

@@ -262,6 +262,13 @@ class FolderScanner:
 
         self._last_scan[watcher.id] = time.monotonic()
 
+        # The browse can take minutes: a watcher deleted or switched off meanwhile
+        # must not get subscriptions any more (they would belong to no watcher)
+        if not any(f.id == watcher.id and f.enabled for f in state.config.dynamic_folders.folders):
+            logger.info("FolderScanner: %s was removed or disabled during the scan, result dropped",
+                        watcher.folder_browse_path)
+            return
+
         current_map: dict[str, dict] = {n["node_id"]: n for n in current_nodes}
         managed: dict[str, SubscriptionConfig] = {
             s.node_id: s
@@ -280,7 +287,7 @@ class FolderScanner:
             if node_id in managed:
                 # Already managed — re-enable if it was disabled
                 sub = managed[node_id]
-                if not sub.enabled:
+                if not sub.enabled and not sub.manually_disabled:
                     sub.enabled = True
                     changed = True
                     logger.info("FolderScanner: re-enabled %s", node["browse_path"])

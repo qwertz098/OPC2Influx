@@ -28,7 +28,7 @@
 <div class="card mb-3">
   <div class="card-header" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
     <span>{{ current.name }}</span>
-    <span class="text-muted text-xs">{{ entries | length }} rows · {{ current.signals | length }} signals</span>
+    <span class="text-muted text-xs">{% if total_rows > entries | length %}newest {{ entries | length }} of {{ total_rows }} rows (export has all){% else %}{{ entries | length }} rows{% endif %} · {{ current.signals | length }} signals</span>
     {% if current.trigger.enabled %}
     {% set tr = current.trigger %}
     <span class="badge badge-dyn" title="Automatic capture when the condition becomes true{% if tr.delay_seconds %} and holds for {{ tr.delay_seconds }} s{% endif %}; the next one after it has cleared">
@@ -43,7 +43,7 @@
       </select>
       <button type="button" class="btn btn-tool btn-xs" onclick="refExport('{{ current.id }}')">Export CSV</button>
       <form action="/references/tables/{{ current.id }}/delete" method="post" style="display:inline"
-            onsubmit="return confirm('Delete table {{ current.name }} with all {{ entries | length }} rows?\n\nThis cannot be undone.')">
+            onsubmit="return confirm('Delete table {{ current.name }} with all {{ total_rows }} rows?\n\nThis cannot be undone.')">
         <button class="btn btn-danger btn-xs">Delete table</button>
       </form>
     </span>
@@ -160,6 +160,10 @@
           <label class="form-label" title="Rows after the trigger">After (s)</label>
           <input class="input input-sm" id="trgPost" type="number" min="0" max="3600" value="0">
         </div>
+        <div class="form-group" style="flex:0 0 110px">
+          <label class="form-label" title="How many automatic captures are kept; older ones are deleted. 0 keeps all. Rows entered by hand are never deleted.">Keep events</label>
+          <input class="input input-sm" id="trgKeep" type="number" min="0" value="0">
+        </div>
         <div class="form-group" style="flex:0 0 90px">
           <label class="form-label" title="Spacing of the rows before and after">Step</label>
           <select class="select select-sm" id="trgStep">
@@ -230,6 +234,7 @@ function refEdit(id) {
   document.getElementById('trgPre').value = g.pre_seconds;
   document.getElementById('trgPost').value = g.post_seconds;
   document.getElementById('trgStep').value = String(g.step_seconds);
+  document.getElementById('trgKeep').value = g.keep_events || 0;
   refTriggerUi();
   document.getElementById('refEditorMsg').textContent = '';
   const ed = document.getElementById('refEditor');
@@ -253,7 +258,8 @@ async function refSave() {
     delay_seconds: parseInt(document.getElementById('trgDelay').value) || 0,
     pre_seconds: parseInt(document.getElementById('trgPre').value) || 0,
     post_seconds: parseInt(document.getElementById('trgPost').value) || 0,
-    step_seconds: parseInt(document.getElementById('trgStep').value) || 1};
+    step_seconds: parseInt(document.getElementById('trgStep').value) || 1,
+    keep_events: parseInt(document.getElementById('trgKeep').value) || 0};
   if (trigger.enabled && !trigger.subscription_id) {
     msg.textContent = trgLabel ? 'Unknown trigger signal: ' + trgLabel : 'Choose the signal of the trigger';
     msg.style.color = 'var(--red)'; return;

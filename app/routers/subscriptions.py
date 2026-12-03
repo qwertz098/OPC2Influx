@@ -188,6 +188,7 @@ async def toggle_subscription(sub_id: str, state: RuntimeState = Depends(get_sta
     for sub in state.config.subscriptions.subscriptions:
         if sub.id == sub_id:
             sub.enabled = not sub.enabled
+            sub.manually_disabled = not sub.enabled
             break
     save_subscriptions(state.config.subscriptions, state.config_dir)
     if state.polling_engine:

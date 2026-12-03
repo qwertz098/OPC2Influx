@@ -130,12 +130,28 @@ def delete_event(table_id: str, event: int) -> int:
         return db.execute("DELETE FROM ref_entries WHERE table_id = ? AND event = ?", (table_id, event)).rowcount
 
 
-def list_entries(table_id: str) -> list[RefEntry]:
-    """Newest first."""
+def list_entries(table_id: str, limit: int = 0) -> list[RefEntry]:
+    """Newest first; ``limit`` > 0 returns only the newest rows."""
+    sql = f"SELECT {_COLS} FROM ref_entries WHERE table_id = ? ORDER BY ts DESC, id DESC"
+    args: tuple = (table_id,)
+    if limit > 0:
+        sql, args = sql + " LIMIT ?", (table_id, limit)
     with _lock, _connect() as db:
-        rows = db.execute(f"SELECT {_COLS} FROM ref_entries "
-                          "WHERE table_id = ? ORDER BY ts DESC, id DESC", (table_id,)).fetchall()
+        rows = db.execute(sql, args).fetchall()
     return [_row(r) for r in rows]
+
+
+def prune_events(table_id: str, keep: int) -> int:
+    """Delete automatic captures except the newest ``keep`` events; rows entered
+    by hand (no event number) are never touched. Returns the rows deleted."""
+    if keep <= 0:
+        return 0
+    with _lock, _connect() as db:
+        newest = db.execute("SELECT MAX(event) FROM ref_entries WHERE table_id = ?", (table_id,)).fetchone()[0]
+        if newest is None:
+            return 0
+        return db.execute("DELETE FROM ref_entries WHERE table_id = ? AND event IS NOT NULL AND event <= ?",
+                          (table_id, newest - keep)).rowcount
 
 
 def count_entries() -> dict[str, int]:

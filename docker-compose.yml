@@ -15,7 +15,7 @@ services:
       - APP_HOST=0.0.0.0
       - APP_PORT=8000
       # InfluxDB token — reference a secret or set directly
-      - INFLUXDB_TOKEN=${INFLUXDB_TOKEN:-}
+      - INFLUXDB_TOKEN=${INFLUXDB_TOKEN:?set INFLUXDB_TOKEN in .env}
       # Site label shown in browser tab and email subjects
       - SITE_NAME=${SITE_NAME:-}
       # SMTP email configuration
@@ -37,16 +37,18 @@ services:
     image: influxdb:2.7
     restart: unless-stopped
     ports:
-      - "8086:8086"
+      # Reachable from this host only. Set INFLUXDB_BIND=0.0.0.0 in .env to open
+      # it to the network (e.g. for Grafana on another machine).
+      - "${INFLUXDB_BIND:-127.0.0.1}:8086:8086"
     volumes:
       - influx_data:/var/lib/influxdb2
     environment:
       - DOCKER_INFLUXDB_INIT_MODE=setup
       - DOCKER_INFLUXDB_INIT_USERNAME=admin
-      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUXDB_ADMIN_PASSWORD:-adminpassword123}
+      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUXDB_ADMIN_PASSWORD:?set INFLUXDB_ADMIN_PASSWORD in .env}
       - DOCKER_INFLUXDB_INIT_ORG=myorg
       - DOCKER_INFLUXDB_INIT_BUCKET=opcua
-      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUXDB_TOKEN:-my-super-secret-token}
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUXDB_TOKEN:?set INFLUXDB_TOKEN in .env}
     healthcheck:
       test: ["CMD", "influx", "ping"]
       interval: 10s

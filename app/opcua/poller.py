@@ -19,6 +19,8 @@ from app.state import RuntimeState
 
 logger = logging.getLogger(__name__)
 
+LOOKUP_RETRY_SECONDS = 30   # pause before a failed tag / node attribute lookup is tried again
+
 
 def should_write(new_val: Any, old_val: Any, mode: str, threshold: float) -> bool:
     """Pure function — determines whether a value should be written to InfluxDB."""
@@ -97,12 +99,23 @@ class PollingEngine:
         self._node_attrs_cache: dict[tuple[str, str], dict[str, str]] = {}
         self._last_values: dict[str, Any] = {}           # sub.id → last read value
         self._tag_cache: dict[str, dict[str, str]] = {}  # sub.id → {tag_id: resolved_str}
+        self._lookup_retry_at: dict[tuple, float] = {}   # failed tag / attribute lookup → earliest retry
         self._sub_state: dict[str, _SubState] = {}       # sub.id → write state
         self._unsupported_type_warned: set[tuple[str, str]] = set()  # (server_id, node_id) already logged
         # Lookup dicts rebuilt on every reconcile — avoid linear scans in hot loops.
         self._server_by_id: dict[str, ServerConfig] = {}
         self._node_id_by_path: dict[tuple[str, str], str] = {}
 
+
+    def _lookup_due(self, key: tuple, now: float) -> bool:
+        """False while a failed tag / attribute lookup waits for its retry."""
+        retry_at = self._lookup_retry_at.get(key)
+        if retry_at is None:
+            return True
+        if now < retry_at:
+            return False
+        del self._lookup_retry_at[key]
+        return True
 
     def live_values(self) -> dict[str, Any]:
         """Last read value per enabled subscription whose server is currently connected."""
@@ -178,9 +191,11 @@ class PollingEngine:
             if not cfg.is_dynamic:
                 result[cfg.key] = cfg.static_value
             else:
-                if activation.tag_id not in sub_cache:
+                retry_key = (sub.id, activation.tag_id)
+                if activation.tag_id not in sub_cache and self._lookup_due(retry_key, time.monotonic()):
                     abs_path = _absolute_browse_path(sub.browse_path, cfg.relative_path)
                     resolved = ""
+                    failed = False
                     if abs_path:
                         node_id_for_tag = self._node_id_by_path.get((sub.server_id, abs_path))
                         if node_id_for_tag:
@@ -188,8 +203,12 @@ class PollingEngine:
                                 val = await mgr.read_node_value(sub.server_id, node_id_for_tag)
                                 resolved = str(val) if val is not None else ""
                             except Exception:
-                                pass
-                    sub_cache[activation.tag_id] = resolved
+                                failed = True
+                    if failed:
+                        # A failed read is not the tag's value: try again later
+                        self._lookup_retry_at[retry_key] = time.monotonic() + LOOKUP_RETRY_SECONDS
+                    else:
+                        sub_cache[activation.tag_id] = resolved
                 cached = sub_cache.get(activation.tag_id, "")
                 if cached:
                     result[cfg.key] = cached
@@ -248,14 +267,16 @@ class PollingEngine:
 
         # Lazily cache node attributes
         cache_key = (sub.server_id, sub.node_id)
-        if cache_key not in self._node_attrs_cache:
+        if cache_key not in self._node_attrs_cache and self._lookup_due(cache_key, now):
             try:
                 self._node_attrs_cache[cache_key] = await mgr.read_node_attributes(
                     sub.server_id, sub.node_id
                 )
             except Exception:
-                self._node_attrs_cache[cache_key] = {}
-        node_attrs = self._node_attrs_cache[cache_key]
+                # Not cached: a timeout at the first poll must not leave the series
+                # without its tags until the next restart. Tried again later.
+                self._lookup_retry_at[cache_key] = now + LOOKUP_RETRY_SECONDS
+        node_attrs = self._node_attrs_cache.get(cache_key, {})
 
         srv = self._server_by_id.get(sub.server_id)
 

@@ -14,6 +14,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
+from app.alerting.smtp import send_detached
 from app.history_buffer import RingBuffer, side_rows, snapshot
 
 if TYPE_CHECKING:
@@ -198,12 +199,12 @@ class AlarmRuleChecker:
                 continue
             state.add_alarm("warning", "alarm", msg)
             if state.alert_manager and rule.send_email:
-                await state.alert_manager.send_alert(
+                await send_detached(self._tasks, state.alert_manager.send_alert(
                     key=f"alarm:{rule.id}",
                     subject=f"Alarm: {label}",
                     body=msg,
                     cooldown=0,   # latch / cooldown of the rule decided already
-                )
+                ))
 
     async def _history_alarm(self, state: "RuntimeState", rule: "AlarmRuleConfig",
                              label: str, msg: str, now: datetime) -> None:
