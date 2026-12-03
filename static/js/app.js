@@ -460,6 +460,22 @@ async function initHistoryBuckets(btn, targetId) {
   }
 }
 
+// Cards with a height the user can drag (CSS resize): remember it per card
+function initResizeHeights() {
+  document.querySelectorAll('[data-resize-height]').forEach(el => {
+    const key = 'resizeHeight:' + el.dataset.resizeHeight;
+    let saved = 0;
+    try { saved = parseInt(localStorage.getItem(key) || '0', 10); } catch {}
+    if (saved >= 150) el.style.height = saved + 'px';
+    let first = true;
+    new ResizeObserver(() => {
+      if (first) { first = false; return; }          // the initial layout is not a drag
+      if (!el.style.height) return;                   // only what the user set by dragging
+      try { localStorage.setItem(key, String(Math.round(el.getBoundingClientRect().height))); } catch {}
+    }).observe(el);
+  });
+}
+
 function initSideSplits() {
   document.querySelectorAll('[data-side-split]').forEach(box => {
     const key = 'sideSplit:' + box.dataset.sideSplit;
@@ -512,6 +528,7 @@ function initSideSplits() {
   });
 }
 initSideSplits();
+initResizeHeights();
 
 
 // Server timestamps (<time class="local-time" datetime="…UTC…">) in the viewer's

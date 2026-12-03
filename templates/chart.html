@@ -54,7 +54,8 @@
   <div style="display:flex;flex-direction:column;gap:1rem;min-width:0">
 
   {% if subscriptions %}
-  <div class="card" style="max-height:260px;display:flex;flex-direction:column;min-width:0">
+  <div class="card resize-height" data-resize-height="chartSubs" title="Drag the lower right corner to change the height"
+       style="display:flex;flex-direction:column;min-width:0">
     <div class="card-header" style="font-size:.85rem;padding:.5rem .75rem">From Subscriptions</div>
     <div style="padding:.4rem .6rem;border-bottom:1px solid var(--border);display:flex;gap:.4rem">
       <input type="text" id="subFilterInput" class="input input-sm" placeholder="Filter…"
@@ -95,7 +96,7 @@
   {% endif %}
 
   <!-- OPC UA browser tree -->
-  <div class="card" style="max-height:calc(100vh - {{ '460px' if subscriptions else '175px' }});overflow-y:auto;overflow-x:auto;min-width:0">
+  <div class="card" style="max-height:calc(100vh - 175px);overflow-y:auto;overflow-x:auto;min-width:0">
     <div class="card-header" style="font-size:.85rem;padding:.5rem .75rem">Browse Servers</div>
     <div class="card-body p-0">
       {% if not servers %}
