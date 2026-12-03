@@ -73,14 +73,15 @@
   </div>
   <div class="card-body">
     <p class="text-sm text-muted" style="margin:0 0 8px"><strong>Copy AI prompt</strong>, paste it together with the
-      device's Modbus documentation into an AI (ChatGPT, Claude, …) and paste its answer here. Format: a table with the
-      columns <code>name | area | address | type | order | bit | scale | offset | unit_id</code> (the prompt explains them). <code>area</code> may also be a function code column
+      device's Modbus documentation into an AI (ChatGPT, Claude, …) and paste its answer here. The AI answers with plain semicolon-separated text in one code block (use its copy button):
+      <code>name;area;address;type;order;bit;scale;offset;unit_id</code>. Markdown tables, tab or comma separated text
+      and JSON work as well. <code>area</code> may also be a function code column
       (<code>function</code>, <code>fc</code>): <code>0x03</code> / <code>3</code> / <code>FC03</code> holding,
       <code>0x04</code> input, <code>0x01</code> coil, <code>0x02</code> discrete; a write code such as
       <code>0x10</code> or <code>0x06</code> means holding.
       The preview shows what will be added or updated before you import.</p>
     <textarea class="input mono" id="mbPasteText" rows="10" style="width:100%;max-width:none;font-size:12px"
-              placeholder="| name | area | address | type | scale |&#10;|---|---|---|---|---|&#10;| Boiler.Temperature | holding | 40001 | INT | 0.1 |"
+              placeholder="name;area;address;type;order;bit;scale;offset;unit_id&#10;Boiler.SupplyTemp;holding;40001;int16;;;0.1;;&#10;Pump1_Running;coil;5;bool;;;;;"
               oninput="mbPastePreviewSoon()"></textarea>
     <label class="checkbox-label" style="margin:6px 0" title="Off: all addresses are 0-based protocol addresses as written">
       <input type="checkbox" id="mbModicon" checked onchange="mbPastePreview()">
