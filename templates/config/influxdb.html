@@ -86,7 +86,9 @@
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label class="form-label">Token</label>
+          <label class="form-label">Token
+              <span class="info-icon" title="What the token must be allowed to do (InfluxDB: Load Data > API Tokens > Generate > Custom API Token):&#10;&#10;Needed&#10;- Write on the bucket of this target: recording the values&#10;- Read on the same bucket: History, its CSV export and reports&#10;- Read on every History level bucket (e.g. medium, archive): long ranges in History. Without it History falls back to the bucket of this target and says so&#10;&#10;Only for the buttons of this form&#10;- Read from InfluxDB, and the greyed levels in the table: read buckets and read tasks&#10;- Initialize buckets for archiving: create buckets and tasks, and what the new tasks need (read this bucket, write the new ones). An All Access token is the simple way; it can be replaced by a smaller one afterwards&#10;- Retention: read and change this bucket&#10;&#10;Smallest token for normal operation: write and read on the bucket of this target, read on the level buckets. With it the app cannot change other buckets, tasks, retention or tokens, and cannot create or delete buckets.&#10;&#10;InfluxDB has no right that only adds values: write on a bucket also allows overwriting and deleting values in that bucket. The app itself only adds new values and never deletes."><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/><path d="M8 7.2v4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+            </label>
           <select class="select" name="token_source" onchange="var g=this.closest('.form-group');g.querySelector('.token-direct').style.display=this.value==='direct'?'':'none';g.querySelector('.token-env').style.display=this.value==='env'?'':'none'">
             <option value="direct">Direct token</option>
             <option value="env">Environment variable</option>

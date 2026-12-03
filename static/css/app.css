@@ -304,6 +304,15 @@ textarea.input { resize: vertical; }
   display: grid; grid-template-columns: var(--side-w, 300px) 1fr; gap: 1rem;
   align-items: start; position: relative;
 }
+/* InfluxDB target form: table of the History levels */
+.history-levels table { border-collapse: collapse; margin-bottom: 4px; }
+.history-levels th { font-size: .72rem; font-weight: 600; text-align: left; padding: 0 6px 2px 0; color: var(--text-muted); }
+.history-levels td { padding: 2px 6px 2px 0; vertical-align: middle; }
+.history-levels .hl-num { width: 5.2rem; }
+.history-levels .hl-pair { display: flex; gap: 4px; }
+.history-levels tr.hl-locked input:disabled, .history-levels tr.hl-locked select:disabled { opacity: .55; cursor: not-allowed; }
+.history-levels .hl-empty { font-size: .8rem; color: var(--text-muted); margin: 2px 0 6px; }
+
 /* Card whose height the user sets by dragging its lower right corner (remembered) */
 .resize-height { height: 42vh; min-height: 150px; max-height: 85vh; resize: vertical; overflow: hidden; flex-shrink: 0; }
 .side-split-handle {

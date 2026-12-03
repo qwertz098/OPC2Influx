@@ -411,6 +411,129 @@ function showToast(msg, type) {
 // Side panels (Chart, History): drag the border between panel and main area to
 // change the panel's width; double-click restores the default. The width is kept
 // per page in this browser.
+// InfluxDB target form: the History levels as a table. The form field stays the
+// hidden textarea "history_buckets" (one line per level: name, resolution[,
+// retention][, since date]); the table reads it and writes it back on every change.
+function parseHistoryLevels(text) {
+  const dur = s => { const m = /^(\d+(?:\.\d+)?)\s*([smhdwy]?)$/.exec(s.trim().toLowerCase()); return m ? [m[1], m[2] || 's'] : null; };
+  const levels = [];
+  for (const line of text.split('\n')) {
+    const parts = line.split(',').map(p => p.trim());
+    if (!parts[0]) continue;
+    let since = '';
+    if (/^since/i.test(parts[parts.length - 1])) since = parts.pop().slice(5).trim();
+    const res = dur(parts[1] || '') || ['1', 'm'];
+    const keep = parts[2] ? dur(parts[2]) : null;
+    levels.push({name: parts[0], resN: res[0], resU: res[1], keepN: keep ? keep[0] : '', keepU: keep ? keep[1] : '', since});
+  }
+  return levels;
+}
+
+function renderHistoryLevels(form) {
+  const box = form.querySelector('[data-history-levels]');
+  const field = form.elements['history_buckets'];
+  if (!box || !field) return;
+  const levels = parseHistoryLevels(field.value);
+  const opts = (units, cur) => units.map(([v, t]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${t}</option>`).join('');
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  let html = levels.length ? `<table><thead><tr><th>Bucket</th><th title="How coarse the bucket is: its task keeps one set of values per this time window">One value per</th><th title="The bucket's retention. Used when the bucket is created; History also uses it to know how far back the bucket reaches">Keeps for</th><th title="Only for a bucket set up later than the recording began: the day it has values from. Ranges before it are read from the bucket above">Values since</th><th></th></tr></thead><tbody>` : '';
+  const locked = form._historyLevelsFound || new Set();      // levels that exist in InfluxDB: shown, not edited
+  levels.forEach((l, i) => {
+    const off = locked.has(l.name) ? ' disabled' : '';
+    html += `<tr data-level="${i}"${off ? ' class="hl-locked" title="This level exists in InfluxDB (bucket and task). Name, window and retention are read from there and are changed there, not here."' : ''}>
+      <td><input class="input input-sm" data-k="name" value="${esc(l.name)}" placeholder="bucket name" style="width:9rem"${off}></td>
+      <td><span class="hl-pair"><input class="input input-sm hl-num" type="number" min="1" step="1" data-k="resN" value="${esc(l.resN)}"${off}>
+          <select class="input input-sm" data-k="resU" style="width:auto"${off}>${opts([['s', 'seconds'], ['m', 'minutes'], ['h', 'hours'], ['d', 'days']], l.resU)}</select></span></td>
+      <td><span class="hl-pair"><input class="input input-sm hl-num" type="number" min="1" step="1" data-k="keepN" value="${esc(l.keepN)}" placeholder="–"${l.keepU && !off ? '' : ' disabled'}>
+          <select class="input input-sm" data-k="keepU" style="width:auto"${off}>${opts([['', 'forever'], ['h', 'hours'], ['d', 'days'], ['w', 'weeks'], ['y', 'years']], l.keepU)}</select></span></td>
+      <td><input class="input input-sm" type="date" data-k="since" value="${esc(l.since)}" style="width:auto"></td>
+      <td><button type="button" class="btn btn-ghost btn-xs" data-remove title="Remove this level from the list (nothing is deleted in InfluxDB)">✕</button></td>
+    </tr>`;
+  });
+  html += levels.length ? '</tbody></table>' : '<p class="hl-empty">No levels: History reads every range from the bucket above.</p>';
+  html += `<button type="button" class="btn btn-tool btn-xs" data-add>+ Add level</button>
+           <button type="button" class="btn btn-tool btn-xs" data-suggest title="Fills in two usual levels: 'medium' with one value per minute for 365 days and 'archive' with one per 15 minutes forever">Suggestion</button>`;
+  box.innerHTML = html;
+
+  const write = list => {
+    field.value = list.filter(l => l.name.trim()).map(l =>
+      `${l.name.trim()}, ${l.resN || 1}${l.resU}` + (l.keepU && l.keepN ? `, ${l.keepN}${l.keepU}` : '') +
+      (l.since ? `, since ${l.since}` : '')).join('\n');
+  };
+  const read = () => Array.from(box.querySelectorAll('tr[data-level]')).map(tr => {
+    const l = {};
+    tr.querySelectorAll('[data-k]').forEach(el => { l[el.dataset.k] = el.value; });
+    return l;
+  });
+  box.oninput = e => {
+    if (e.target.dataset.k === 'keepU') {
+      const n = e.target.closest('td').querySelector('[data-k="keepN"]');
+      n.disabled = !e.target.value;
+      if (e.target.value && !n.value) n.value = e.target.value === 'y' ? '1' : '365';
+      if (!e.target.value) n.value = '';
+    }
+    write(read());
+  };
+  box.onclick = e => {
+    const list = read();
+    if (e.target.closest('[data-remove]')) {
+      list.splice(+e.target.closest('tr').dataset.level, 1);
+    } else if (e.target.closest('[data-add]')) {
+      list.push({name: '', resN: '1', resU: 'h', keepN: '', keepU: '', since: ''});
+    } else if (e.target.closest('[data-suggest]')) {
+      if (list.length && !confirm('Replace the levels in the table by the suggestion?')) return;
+      list.length = 0;
+      list.push({name: 'medium', resN: '1', resU: 'm', keepN: '365', keepU: 'd', since: ''},
+                {name: 'archive', resN: '15', resU: 'm', keepN: '', keepU: '', since: ''});
+    } else return;
+    // keep rows without a name while editing: render from the list, then store what is complete
+    field.value = list.map(l => `${l.name.trim() || '?'}, ${l.resN || 1}${l.resU}` +
+      (l.keepU && l.keepN ? `, ${l.keepN}${l.keepU}` : '') + (l.since ? `, since ${l.since}` : '')).join('\n');
+    renderHistoryLevels(form);
+    box.querySelectorAll('[data-k="name"]').forEach(el => { if (el.value === '?') el.value = ''; });
+    write(read());
+  };
+}
+// What InfluxDB has (detect result) into the table: found levels take their
+// window and retention from InfluxDB, keep "values since", and are greyed.
+// replace=false (on opening the form): only rows already in the table are
+// touched, except that an empty table shows what was found.
+function applyFoundHistoryLevels(form, data, replace) {
+  const field = form.elements['history_buckets'];
+  const mine = parseHistoryLevels(field.value);
+  const found = parseHistoryLevels(data.text || '');
+  const since = new Map(mine.map(l => [l.name, l.since]));
+  found.forEach(l => { l.since = since.get(l.name) || ''; });
+  const names = new Set(found.map(l => l.name));
+  const list = replace || !mine.length ? found
+    : mine.map(l => names.has(l.name) ? found.find(x => x.name === l.name) : l);
+  field.value = list.map(l => `${l.name}, ${l.resN}${l.resU}` + (l.keepU && l.keepN ? `, ${l.keepN}${l.keepU}` : '') +
+    (l.since ? `, since ${l.since}` : '')).join('\n');
+  form._historyLevelsFound = names;
+  renderHistoryLevels(form);
+  return {shown: list.length, added: !replace && !mine.length && found.length > 0};
+}
+
+function initHistoryLevels(root) {
+  (root || document).querySelectorAll('[data-history-levels]').forEach(async box => {
+    const form = box.closest('form');
+    renderHistoryLevels(form);
+    const msg = form.querySelector('[data-detect-msg]');
+    try {      // ask InfluxDB what exists; without the rights for it the table simply stays editable
+      const resp = await fetch(`/config/influxdb/${box.dataset.targetId}/history-buckets/detect`);
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!data.count) return;
+      const r = applyFoundHistoryLevels(form, data, false);
+      if (!form.elements['history_raw_days'].value && data.raw_days) form.elements['history_raw_days'].value = data.raw_days;
+      if (msg) msg.textContent = r.added
+        ? `${data.count} level(s) found in InfluxDB (greyed). Save to use them for History.`
+        : 'Greyed levels exist in InfluxDB.';
+    } catch {}
+  });
+}
+document.addEventListener('htmx:afterSwap', evt => initHistoryLevels(evt.detail && evt.detail.target));
+
 // InfluxDB target form: propose the History buckets from InfluxDB's buckets and tasks
 async function detectHistoryBuckets(btn, targetId) {
   const form = btn.closest('form');
@@ -421,13 +544,13 @@ async function detectHistoryBuckets(btn, targetId) {
     const resp = await fetch(`/config/influxdb/${targetId}/history-buckets/detect`);
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || resp.statusText);
-    form.elements['history_buckets'].value = data.text;
+    applyFoundHistoryLevels(form, data, true);
     form.elements['history_raw_days'].value = data.raw_days || '';
     msg.textContent = data.count
-      ? `${data.count} bucket(s) found. Check the entries, then Save.`
+      ? `${data.count} level(s) found in InfluxDB (greyed). Save to use them for History.`
       : 'No task found that downsamples this bucket into another one.';
   } catch (e) {
-    msg.textContent = 'Not readable: ' + e.message + '. If access was denied: the token needs read access to buckets and tasks. The buckets can also be entered by hand.';
+    msg.textContent = 'Not readable: ' + e.message + '. If access was denied: the token needs read access to buckets and tasks. The levels can also be entered by hand.';
   } finally {
     btn.disabled = false;
   }
@@ -438,7 +561,7 @@ async function initHistoryBuckets(btn, targetId) {
   const form = btn.closest('form');
   const msg = form.querySelector('[data-detect-msg]');
   const text = form.elements['history_buckets'].value.trim();
-  if (!text) { msg.textContent = 'Enter the buckets first, e.g. "medium, 1m, 365d" and "archive, 15m".'; return; }
+  if (!text) { msg.textContent = 'Add the levels first (+ Add level, or Suggestion).'; return; }
   if (!confirm('Create these buckets and their downsampling tasks in InfluxDB, where they do not exist yet?\n\n' +
                text + '\n\nExisting buckets and tasks are left as they are.')) return;
   btn.disabled = true;
@@ -452,6 +575,8 @@ async function initHistoryBuckets(btn, targetId) {
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || resp.statusText);
     form.elements['history_buckets'].value = data.text;       // new buckets carry "since <today>"
+    form._historyLevelsFound = new Set(parseHistoryLevels(data.text).map(l => l.name));   // they exist now
+    renderHistoryLevels(form);
     msg.textContent = data.report.join(' · ') + ' · History fields saved.';
   } catch (e) {
     msg.textContent = 'Not done: ' + e.message + '. If access was denied: the token needs the right to create buckets and tasks.';
@@ -529,6 +654,7 @@ function initSideSplits() {
 }
 initSideSplits();
 initResizeHeights();
+initHistoryLevels();
 
 
 // Server timestamps (<time class="local-time" datetime="…UTC…">) in the viewer's
