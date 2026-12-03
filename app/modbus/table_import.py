@@ -16,21 +16,53 @@ import json
 import re
 from typing import Optional
 
-PROMPT = """Extract the Modbus register map from the document below as a Markdown table with exactly these columns:
+PROMPT = """You convert Modbus documentation into a register list for import into another program.
 
-| name | area | address | type | order | bit | scale | offset | unit_id |
+TASK
+Read the Modbus documentation below and list every readable data point (register, coil, input) as one line of semicolon-separated text.
 
-- name: short unique signal name, letters, digits, dots and underscores (e.g. Boiler.Temperature)
-- area: holding, input, coil or discrete (or the read function code: 0x03, 0x04, 0x01, 0x02)
-- address: 0-based protocol address as a decimal number. If the document uses Modicon numbers (40001, 30001, 10001, 00001), write those as they are.
-- type: uint16, int16, uint32, int32, float32, uint64, int64, float64 or bool
-- order: byte/word order for 32/64-bit values: ABCD (big-endian), CDAB (word swap), BADC or DCBA; leave empty if not stated
-- bit: 0-15 if the signal is a single bit of a register (type bool), else empty
-- scale: factor to get the engineering value from the raw value (e.g. 0.1), empty = 1
-- offset: added after scaling, empty = 0
-- unit_id: only if the document names a different unit / slave id, else empty
+OUTPUT FORMAT (strict)
+- Answer with ONE code block and nothing else: no introduction, no explanation, no notes after it.
+- Plain text only. No Markdown table, no | characters, no bold, no bullet points.
+- The first line is exactly this header:
+name;area;address;type;order;bit;scale;offset;unit_id
+- Then one line per data point with exactly 9 fields separated by 8 semicolons. Leave a field empty if it does not apply, but keep its semicolon.
+- No spaces around the semicolons, no quotation marks, no semicolon inside a field.
+- Use a point as decimal separator (0.1, not 0,1). No thousands separators.
 
-One row per signal, no other text."""
+FIELDS
+1. name: short unique name made of letters, digits, dots and underscores only, no spaces and no umlauts (Boiler.SupplyTemp, Pump1_Running). Build it from the description in the document; if two would be equal, append _2, _3 ...
+2. area: one of holding, input, coil, discrete. Derive it from the function code used to READ the value:
+   0x03 -> holding, 0x04 -> input, 0x01 -> coil, 0x02 -> discrete.
+   A value that is only written (0x06, 0x10) is holding; (0x05, 0x0F) is coil.
+3. address: the address exactly as the document gives it, as a decimal number. Convert hexadecimal to decimal (0x0010 -> 16). Do NOT add or subtract 1 and do NOT remove a leading 4 or 3: write 40001 as 40001 and 0 as 0.
+4. type: one of uint16, int16, uint32, int32, float32, uint64, int64, float64, bool.
+   16 bit unsigned / WORD / UINT -> uint16; signed / INT -> int16; 2 registers: DWORD / UDINT -> uint32, DINT -> int32, REAL / float -> float32; 4 registers: uint64, int64 or float64 (LREAL / double).
+   coil and discrete are always bool. If the document does not state a type, use uint16.
+5. order: only for 32 and 64 bit types, and only if the document states it: ABCD (big-endian, high word first), CDAB (word swap, low word first), BADC (byte swap), DCBA (little-endian). Otherwise empty.
+6. bit: only if the data point is ONE bit of a holding or input register: the bit number 0-15 (0 = least significant) and type bool. Otherwise empty. A status word with several documented bits becomes one line per bit, all with the same address.
+7. scale: the factor that turns the raw value into the engineering value. "resolution 0.1", "value x 0.1", "divide by 10", "1/10" -> 0.1. Empty if the raw value is the value.
+8. offset: number added after scaling. Empty if none.
+9. unit_id: only if the document gives this data point a unit / slave id that differs from the device's normal one. Otherwise empty.
+
+RULES
+- Include every data point of the document, in the order of the document. Do not summarize, shorten or write "...".
+- A 32 or 64 bit value is ONE line with its first (lowest) address, not one line per register.
+- Skip reserved and unused registers.
+- Do not invent anything: a field the document does not state stays empty (type: uint16).
+
+EXAMPLE OUTPUT
+```
+name;area;address;type;order;bit;scale;offset;unit_id
+Boiler.SupplyTemp;holding;40001;int16;;;0.1;;
+Energy_kWh;input;30010;float32;CDAB;;;;
+Pump1_Running;coil;5;bool;;;;;
+Status.Alarm;holding;40020;bool;;3;;;
+```
+
+MODBUS DOCUMENTATION
+(paste the documentation below this line)
+"""
 
 # column name → field (lower case, without spaces / punctuation)
 _ALIASES = {

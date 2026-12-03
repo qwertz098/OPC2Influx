@@ -62,7 +62,8 @@ async def test_paste_routes(async_client, tmp_config_dir):
     r = await c.post("/config/servers", data={"protocol": "modbus", "display_name": "Dev", "mb_host": "10.0.0.9"},
                      follow_redirects=False)
     base = r.headers["location"]
-    assert "Markdown table" in (await c.get(base + "/ai-prompt")).text
+    prompt = (await c.get(base + "/ai-prompt")).text
+    assert "name;area;address;type;order;bit;scale;offset;unit_id" in prompt and "ONE code block" in prompt
     text = MD + "\n"
     r = await c.post(base + "/paste/preview", json={"text": text})
     rows = r.json()["rows"]
@@ -98,3 +99,15 @@ def test_area_from_function_codes():
     import pytest
     with pytest.raises(ValueError):
         area("0x63")
+
+
+def test_ai_prompt_example_is_importable():
+    """The example in the prompt is what the AI is told to answer: it must import as is."""
+    from app.modbus.table_import import PROMPT
+
+    example = PROMPT.split("EXAMPLE OUTPUT")[1].split("MODBUS DOCUMENTATION")[0].strip()
+    rows = [normalize(r) for r in parse_rows(example)]
+    assert [(r["name"], r["area"], r["address"], r["type"]) for r in rows] == [
+        ("Boiler.SupplyTemp", "holding", 0, "int16"), ("Energy_kWh", "input", 9, "float32"),
+        ("Pump1_Running", "coil", 5, "bool"), ("Status.Alarm", "holding", 19, "uint16")]
+    assert rows[0]["scale"] == 0.1 and rows[1]["order"] == "CDAB" and rows[3]["bit"] == "3"
