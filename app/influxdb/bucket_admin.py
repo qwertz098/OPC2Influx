@@ -151,26 +151,55 @@ async def detect_history_buckets_of(cfg: InfluxTargetConfig) -> tuple[float, lis
     return await asyncio.to_thread(_sync_detect_history_buckets, cfg)
 
 
-def archive_task(main: str, bucket: HistoryBucketConfig) -> tuple[str, str]:
-    """(name, Flux) of the task that fills a history bucket. Every run copies,
-    per window (the bucket's resolution), from the main bucket:
+def archive_task(main: str, bucket: HistoryBucketConfig, source: str = "") -> tuple[str, str]:
+    """(name, Flux) of the task that fills a history bucket. Every run writes,
+    per window (the bucket's resolution):
     - the last value of every field, under the field's own name;
     - for number fields also the window's mean, minimum and maximum as the
       fields <field>_mean, <field>_min and <field>_max (History reads its line
       and band from them; true / false and text have no such values).
+
+    Without source it reads the main bucket: the number fields are read once
+    and shared by the three aggregates (picking them by type means InfluxDB has
+    to load the values, and each further read would load them again).
+    With source (a finer history bucket whose task keeps the same fields) it
+    reads that one instead, which holds far fewer values: the mean of the kept
+    means, the minimum of the minima, the maximum of the maxima.
+
     It runs every 4 windows, at least every 5 minutes, a little after the full
-    time so that late values are included."""
+    time so that late values (and the finer bucket's own task) are in."""
     every = max(300, 4 * bucket.resolution_seconds)
     offset = max(60, min(300, every // 5))
-    name = f"{main}-to-{bucket.bucket}"
+    name = f"{source or main}-to-{bucket.bucket}"
     window = f"aggregateWindow(every: {_duration_text(bucket.resolution_seconds)}, fn: {{fn}}, createEmpty: false)"
     to = f"to(bucket: {json.dumps(bucket.bucket)})"
+    option = f'option task = {{name: {json.dumps(name)}, every: {_duration_text(every)}, offset: {_duration_text(offset)}}}\n\n'
+    if source:
+        flux = (
+            option
+            + f'src = () => from(bucket: {json.dumps(source)})\n'
+            f'    |> range(start: -task.every)\n\n'
+            f'src()\n'
+            f'    |> filter(fn: (r) => r._field !~ /_(mean|min|max)$/)\n'
+            f'    |> {window.format(fn="last")}\n'
+            f'    |> {to}\n'
+            f'    |> yield(name: "last")\n'
+        )
+        for fn in ("mean", "min", "max"):
+            flux += (
+                f'\nsrc()\n'
+                f'    |> filter(fn: (r) => r._field =~ /_{fn}$/)\n'
+                f'    |> {window.format(fn=fn)}\n'
+                f'    |> {to}\n'
+                f'    |> yield(name: "{fn}")\n'
+            )
+        return name, flux
     flux = (
         f'import "types"\n\n'
-        f'option task = {{name: {json.dumps(name)}, every: {_duration_text(every)}, offset: {_duration_text(offset)}}}\n\n'
-        f'src = () => from(bucket: {json.dumps(main)})\n'
+        + option
+        + f'src = () => from(bucket: {json.dumps(main)})\n'
         f'    |> range(start: -task.every)\n\n'
-        f'numbers = () => src()\n'
+        f'numbers = src()\n'
         f'    |> filter(fn: (r) => types.isType(v: r._value, type: "float") or types.isType(v: r._value, type: "int")'
         f' or types.isType(v: r._value, type: "uint"))\n\n'
         f'src()\n'
@@ -180,7 +209,7 @@ def archive_task(main: str, bucket: HistoryBucketConfig) -> tuple[str, str]:
     )
     for fn in ("mean", "min", "max"):
         flux += (
-            f'\nnumbers()\n'
+            f'\nnumbers\n'
             f'    |> {window.format(fn=fn)}\n'
             f'    |> map(fn: (r) => ({{r with _field: r._field + "_{fn}"}}))\n'
             f'    |> {to}\n'
@@ -200,7 +229,8 @@ def _sync_init_history_buckets(cfg: InfluxTargetConfig, buckets: list[HistoryBuc
             if api.find_bucket_by_name(cfg.bucket) is None:
                 raise ValueError(f"Bucket '{cfg.bucket}' not found (or the token may not read it)")
             fluxes = [t.flux or "" for t in tasks_api.find_tasks(limit=100) or []]
-            for b in buckets:
+            finer = ""          # the next finer bucket whose task keeps mean / min / max: source of the next
+            for b in sorted(buckets, key=lambda x: x.resolution_seconds):
                 if b.bucket == cfg.bucket:
                     continue
                 done = []
@@ -213,14 +243,19 @@ def _sync_init_history_buckets(cfg: InfluxTargetConfig, buckets: list[HistoryBuc
                     done.append("bucket created")
                 else:
                     done.append("bucket exists")
-                if any(re.search(r'\bto\(\s*bucket:\s*"' + re.escape(b.bucket) + '"', f) for f in fluxes):
+                writers = [f for f in fluxes
+                           if re.search(r'\bto\(\s*bucket:\s*"' + re.escape(b.bucket) + '"', f)]
+                if writers:
                     done.append("a task already writes to it")
+                    rich = any("_mean" in f for f in writers)
                 else:
-                    name, flux = archive_task(cfg.bucket, b)
+                    name, flux = archive_task(cfg.bucket, b, source=finer)
+                    rich = True
                     tasks_api.create_task(task_create_request=TaskCreateRequest(
                         org=cfg.org, flux=flux, status="active",
                         description=f"Fills {b.bucket} for the OPC2Influx History page"))
                     done.append(f"task {name} created")
+                finer = b.bucket if rich else ""
                 report.append(f"{b.bucket}: " + ", ".join(done))
         except ApiException as exc:
             raise ValueError(_clean_api_error(exc)) from exc
