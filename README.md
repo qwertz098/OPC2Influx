@@ -415,7 +415,7 @@ Multiple InfluxDB targets can be configured to write the same data to different 
 | Recording values | write on the target's bucket |
 | History, its CSV export, reports | read on the target's bucket |
 | Long ranges in History | read on every History level bucket (e.g. `medium`, `archive`); without it History falls back to the target's bucket and says so |
-| *Read from InfluxDB* and the greyed levels in the table | read buckets, read tasks |
+| *Read from InfluxDB* and the greyed levels in the table | read buckets, read tasks. The token dialog of the InfluxDB web UI only offers buckets (its `_tasks` entry is the bucket with the tasks' run logs, not this right); read tasks can be given with the CLI (`influx auth create … --read-tasks`) or by an All Access token. Without it, enter the levels by hand or with *Suggestion* — History works the same |
 | *Initialize buckets for archiving* | create buckets and tasks, plus what the new tasks need (read the target's bucket, write the new ones) — an All Access token is the simple way and can be replaced by a smaller one afterwards |
 | *Retention* | read and change the target's bucket |
 
