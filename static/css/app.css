@@ -297,6 +297,19 @@ textarea.input { resize: vertical; }
   color: var(--accent); background: var(--surface);
 }
 .sub-live:empty { min-width: 0; padding: 0; }
+/* Name and server stay together at the left (no column of white space after
+   short names); the value takes the free room and keeps the right edge */
+.sub-list-body { padding: 0; overflow: auto; flex: 1; }
+.sub-list {
+  display: grid; grid-template-columns: max-content max-content max-content 1fr max-content;
+  column-gap: 6px; padding: 4px 0 4px 12px; min-width: max-content;
+}
+.sub-list > .sub-list-item, .sub-list-item > .node-header {
+  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; column-gap: 6px;
+}
+.sub-list-item .node-name { white-space: nowrap; }
+.sub-server { padding-left: 10px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.sub-list-item .sub-live { grid-column: 5; }
 .node-header:hover .sub-live { background: var(--bg); }
 
 /* Side panel + main area, the border between them can be dragged (app.js) */
