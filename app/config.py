@@ -236,6 +236,59 @@ class BatchConfig(BaseModel):
     max_retries: int = 3
 
 
+class HistoryBucketConfig(BaseModel):
+    """A bucket with downsampled copies of the main bucket's values (same
+    measurements and fields, written by an InfluxDB task). History reads long
+    ranges from it instead of the main bucket."""
+    bucket: str
+    resolution_seconds: int = 60     # one value per … seconds
+    retention_days: float = 0        # how far back it reaches; 0 = forever
+
+
+_DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400, "y": 365 * 86400}
+
+
+def _duration_seconds(text: str) -> int:
+    """"90s", "15m", "1h", "30d", "1y" → seconds; a bare number is seconds."""
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([smhdwy]?)\s*", text.lower())
+    if not m:
+        raise ValueError(f"'{text.strip()}' is not a duration (e.g. 1m, 15m, 365d)")
+    return int(float(m.group(1)) * _DURATION_UNITS[m.group(2) or "s"])
+
+
+def parse_history_buckets(text: str) -> list[HistoryBucketConfig]:
+    """One bucket per line: name, resolution[, retention] — e.g. "medium, 1m, 365d"
+    or "archive, 15m" (no retention = forever)."""
+    out = []
+    for line in text.splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if not parts[0]:
+            continue
+        if len(parts) < 2 or len(parts) > 3:
+            raise ValueError(f"'{line.strip()}': expected name, resolution[, retention]")
+        resolution = _duration_seconds(parts[1])
+        if resolution < 1:
+            raise ValueError(f"'{line.strip()}': the resolution must be at least 1 s")
+        keep = _duration_seconds(parts[2]) / 86400 if len(parts) == 3 and parts[2] else 0
+        out.append(HistoryBucketConfig(bucket=parts[0], resolution_seconds=resolution, retention_days=keep))
+    return out
+
+
+def _duration_text(seconds: float) -> str:
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds >= size and seconds % size == 0:
+            return f"{int(seconds // size)}{unit}"
+    return f"{int(seconds)}s"
+
+
+def history_buckets_text(buckets: list[HistoryBucketConfig]) -> str:
+    """The form text parse_history_buckets() reads."""
+    return "\n".join(
+        f"{b.bucket}, {_duration_text(b.resolution_seconds)}"
+        + (f", {_duration_text(b.retention_days * 86400)}" if b.retention_days else "")
+        for b in buckets)
+
+
 class InfluxTargetConfig(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
     display_name: str = "InfluxDB"
@@ -248,6 +301,10 @@ class InfluxTargetConfig(BaseModel):
     enabled: bool = True
     type_suffix: bool = False   # Append _bool/_float/_integer/_string to field name to avoid schema conflicts
     batch: BatchConfig = Field(default_factory=BatchConfig)
+    # History: how far back the bucket above reaches (0 = no limit) and buckets
+    # with downsampled copies for ranges that are longer or older
+    history_raw_days: float = 0
+    history_buckets: list[HistoryBucketConfig] = []
 
 
 class InfluxDBConfig(BaseModel):

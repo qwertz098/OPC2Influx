@@ -1,0 +1,138 @@
+"""History buckets: downsampled copies of the main bucket that History reads long ranges from."""
+from __future__ import annotations
+
+import pytest
+
+from app.config import (
+    HistoryBucketConfig, InfluxTargetConfig, history_buckets_text, parse_history_buckets,
+)
+from app.influxdb.bucket_admin import detect_history_buckets
+from app.routers.chart import pick_history_bucket
+
+DAY = 86_400_000
+NOW = 400 * DAY
+
+
+def _target(raw_days=30.0):
+    return InfluxTargetConfig(bucket="raw", history_raw_days=raw_days, history_buckets=[
+        HistoryBucketConfig(bucket="medium", resolution_seconds=60, retention_days=365),
+        HistoryBucketConfig(bucket="archive", resolution_seconds=900, retention_days=0),
+    ])
+
+
+def test_bucket_is_the_coarsest_that_is_fine_enough_and_reaches_back():
+    t = _target()
+    assert pick_history_bucket(t, NOW - DAY // 4, 20, NOW) == ("raw", 0)           # 6 h, 20 s windows
+    assert pick_history_bucket(t, NOW - DAY, 86, NOW) == ("medium", 60)            # 24 h
+    assert pick_history_bucket(t, NOW - 30 * DAY, 2592, NOW) == ("archive", 900)   # 30 d
+    # zoomed into an hour 100 days ago: raw no longer has it, medium is the finest that does
+    assert pick_history_bucket(t, NOW - 100 * DAY, 4, NOW) == ("medium", 60)
+    assert pick_history_bucket(t, NOW - 399 * DAY, 4, NOW) == ("archive", 900)     # older than medium keeps
+
+
+def test_without_history_buckets_everything_comes_from_the_main_bucket():
+    plain = InfluxTargetConfig(bucket="opcua")
+    assert pick_history_bucket(plain, NOW - 365 * DAY, 31536, NOW) == ("opcua", 0)
+    limited = InfluxTargetConfig(bucket="opcua", history_raw_days=30)
+    assert pick_history_bucket(limited, NOW - 365 * DAY, 31536, NOW) == ("opcua", 0)
+
+
+def test_form_text_round_trip_and_errors():
+    buckets = parse_history_buckets("medium, 1m, 365d\n\n archive ,15m\n")
+    assert [(b.bucket, b.resolution_seconds, b.retention_days) for b in buckets] == [
+        ("medium", 60, 365), ("archive", 900, 0)]
+    assert history_buckets_text(buckets) == "medium, 1m, 365d\narchive, 15m"
+    for bad in ("medium", "medium, soon", "medium, 0s", "a, 1m, 2d, x"):
+        with pytest.raises(ValueError):
+            parse_history_buckets(bad)
+
+
+def test_detect_reads_buckets_and_resolution_from_the_tasks():
+    task = ('option task = {{name: "t", every: 1h, offset: 5m}}\n\nfrom(bucket: "{src}")\n'
+            '    |> range(start: -task.every)\n'
+            '    |> aggregateWindow(every: {every}, fn: last, createEmpty: false)\n    |> to(bucket: "{dst}")\n')
+    fluxes = [task.format(src="medium", every="15m", dst="archive"),     # chain, listed first
+              task.format(src="raw", every="1m", dst="medium"),
+              task.format(src="elsewhere", every="1h", dst="other"),     # not from this bucket
+              'from(bucket: "raw") |> range(start: -1h) |> mean()']      # no downsampling into a bucket
+    raw_days, buckets = detect_history_buckets(
+        "raw", {"raw": 30 * 86400, "medium": 365 * 86400, "archive": 0}, fluxes)
+    assert raw_days == 30
+    assert history_buckets_text(buckets) == "medium, 1m, 365d\narchive, 15m"
+
+
+@pytest.mark.asyncio
+async def test_target_form_saves_history_buckets_and_rejects_bad_lines(async_client, monkeypatch):
+    import app.main as main_mod
+    import app.routers.influxdb_config as router_mod
+
+    state = main_mod.app.state.runtime
+    target = InfluxTargetConfig(id="hb1", url="http://x", token="t", bucket="raw")
+    state.config.influxdb.targets.append(target)
+    form = {"display_name": "Main", "url": "http://x", "org": "o", "bucket": "raw", "priority": "1",
+            "history_buckets": "medium, 1m, 365d\narchive, 15m", "history_raw_days": "30"}
+    resp = await async_client.post("/config/influxdb/hb1/update", data=form)
+    assert resp.status_code == 303
+    assert [b.bucket for b in target.history_buckets] == ["medium", "archive"] and target.history_raw_days == 30
+    page = await async_client.get("/config/influxdb/hb1/edit")
+    assert "medium, 1m, 365d" in page.text and "detectHistoryBuckets" in page.text
+
+    bad = await async_client.post("/config/influxdb/hb1/update",
+                                  data={**form, "display_name": "Changed", "history_buckets": "medium"})
+    assert bad.status_code == 400 and target.display_name == "Main"      # nothing changed
+
+    async def fake_detect(cfg):
+        return 30.0, [HistoryBucketConfig(bucket="medium", resolution_seconds=60, retention_days=365)]
+    monkeypatch.setattr(router_mod, "detect_history_buckets_of", fake_detect)
+    found = await async_client.get("/config/influxdb/hb1/history-buckets/detect")
+    assert found.json() == {"raw_days": 30.0, "text": "medium, 1m, 365d", "count": 1}
+
+    async def no_access(cfg):
+        raise ValueError("InfluxDB rejected the request (401 Unauthorized): unauthorized access")
+    monkeypatch.setattr(router_mod, "detect_history_buckets_of", no_access)
+    denied = await async_client.get("/config/influxdb/hb1/history-buckets/detect")
+    assert denied.status_code == 502 and "401" in denied.json()["error"]
+
+
+@pytest.mark.asyncio
+async def test_history_reads_a_long_range_from_the_downsampled_bucket(async_client, monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import app.main as main_mod
+    import app.routers.chart as chart
+    from app.config import SubscriptionConfig
+
+    state = main_mod.app.state.runtime
+    t = _target()
+    t.id, t.url, t.token = "hb2", "http://x", "t"
+    state.config.influxdb.targets.append(t)
+    state.config.subscriptions.subscriptions.append(SubscriptionConfig(server_id="hs", node_id="hn"))
+    seen = []
+    when = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    class FakeQuery:
+        async def query(self, flux, org=None):
+            seen.append(flux)
+            recs = [SimpleNamespace(values={"agg": a}, get_time=lambda: when, get_value=lambda v=v: v)
+                    for a, v in (("sum", 6.0), ("count", 2.0), ("min", 1.0), ("max", 5.0))]
+            return [SimpleNamespace(records=recs)]
+
+    class FakeClient:
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def query_api(self): return FakeQuery()
+
+    monkeypatch.setattr(chart, "InfluxDBClientAsync", FakeClient)
+    monkeypatch.setattr(chart, "_slow_signals", {})
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    body = {"signals": [{"server_id": "hs", "node_id": "hn"}], "target_id": "hb2", "points": 1000}
+    year = (await async_client.post("/chart/history/data", json={**body, "from": now - 365 * DAY, "to": now})).json()
+    assert year["bucket"] == "archive" and year["bucket_resolution"] == 900
+    assert 'from(bucket: "archive")' in seen[-1]
+    hour = (await async_client.post("/chart/history/data", json={**body, "from": now - DAY // 24, "to": now})).json()
+    assert hour["bucket"] == "raw" and 'from(bucket: "raw")' in seen[-1]
+    # zoomed into ten minutes two months ago: medium, and no window finer than its one value per minute
+    old = (await async_client.post("/chart/history/data", json={
+        **body, "from": now - 60 * DAY, "to": now - 60 * DAY + 600_000})).json()
+    assert old["bucket"] == "medium" and old["bucket_seconds"] == 60 and "every: 60s" in seen[-1]

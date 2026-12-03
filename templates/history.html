@@ -223,7 +223,8 @@ async function fetchHistory(from, to, points) {
   if (!resp.ok) throw new Error(data.error || resp.statusText);
   const out = new Map();
   for (const s of data.signals) out.set(sigKey(s.server_id, s.node_id), s.points);
-  return {points: out, bucket: data.bucket_seconds, target: data.target, error: data.error, slow: data.slow};
+  return {points: out, bucketS: data.bucket_seconds, target: data.target, error: data.error, slow: data.slow,
+          bucket: data.bucket ? {name: data.bucket, resolution: data.bucket_resolution} : null};
 }
 
 function windowPoints() {
@@ -239,10 +240,11 @@ function mergeData() {
   }
 }
 
-function statusText(bucketS, target, error, slow) {
+function statusText(bucketS, target, error, slow, bucket) {
   const missing = Array.from(selectedSignals.keys()).filter(k => !(detail.get(k) || []).length);
   let msg = `Window ${fmtTime(win[0])} – ${fmtTime(win[1])} (${fmtDur(win[1] - win[0])}) · ` +
-            `1 point = ${fmtDur(bucketS * 1000)} · ${document.getElementById('aggSel').value} with min/max band · InfluxDB ${target}`;
+            `1 point = ${fmtDur(bucketS * 1000)} · ${document.getElementById('aggSel').value} with min/max band · InfluxDB ${target}` +
+            (bucket ? ` · bucket ${bucket.name}` + (bucket.resolution ? ` (downsampled, 1 value per ${fmtDur(bucket.resolution * 1000)})` : '') : '');
   if (missing.length) msg += ` · no data: ${missing.map(k => sigLabel(selectedSignals.get(k))).join(', ')}`;
   if (slow) msg += ` · slow query (reads every stored value) for ${slow.count} signal(s): ${slow.reason}`;
   if (error) msg += ` · query error: ${error}`;
@@ -268,7 +270,7 @@ async function loadAll() {
     detail = dt.points;
     mergeData();
     renderChart();
-    setStatus(statusText(dt.bucket, dt.target, dt.error || ov.error, dt.slow));
+    setStatus(statusText(dt.bucketS, dt.target, dt.error || ov.error, dt.slow, dt.bucket));
   } catch (e) {
     if (seq === loadSeq) setStatus('Load failed: ' + e.message);
   }
@@ -372,7 +374,7 @@ async function loadWindow() {
     mergeData();
     chart.setOption({series: mainSeries()});
     updateLegendValues();
-    setStatus(statusText(dt.bucket, dt.target, dt.error, dt.slow));
+    setStatus(statusText(dt.bucketS, dt.target, dt.error, dt.slow, dt.bucket));
   } catch (e) {
     if (seq === loadSeq) setStatus('Load failed: ' + e.message);
   }
