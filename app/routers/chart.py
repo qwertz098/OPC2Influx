@@ -10,6 +10,7 @@ import csv
 import io
 import math
 import re
+import time
 from datetime import datetime, timezone
 from urllib.parse import unquote
 
@@ -180,6 +181,37 @@ _LONG_RANGE_MS = 7 * 86_400_000          # above: more time for the query
 _HISTORY_PARALLEL = 4          # signals queried at the same time
 
 
+# (target id, bucket) → (checked at, why it may not be read or "" if it may)
+_bucket_access: dict[tuple[str, str], tuple[float, str]] = {}
+_BUCKET_RECHECK_SECONDS = 300
+
+
+async def _bucket_denied(query_api, target, bucket: str) -> str:
+    """Why a history bucket cannot be read with the target's token ("" if it can):
+    InfluxDB's answer to a tiny query, remembered for a few minutes. Only a clear
+    refusal counts (not authorized, forbidden, bucket not found); with anything
+    else, like a timeout, the bucket is tried as usual."""
+    key = (target.id, bucket)
+    known = _bucket_access.get(key)
+    if known and time.monotonic() - known[0] < _BUCKET_RECHECK_SECONDS:
+        return known[1]
+    reason = ""
+    try:
+        await query_api.query(f"from(bucket: {_flux_str(bucket)}) |> range(start: -1m) |> limit(n: 1)",
+                              org=target.org)
+    except Exception as exc:
+        if getattr(exc, "status", None) not in (401, 403, 404):
+            return ""
+        reason = f"{exc.status} {getattr(exc, 'reason', '') or ''}".strip()
+        message = getattr(exc, "message", None) or ""
+        if message:
+            reason += f": {str(message)[:120]}"
+        logger.warning("History: bucket %s of %s is not readable (%s), reading from %s instead",
+                       bucket, target.display_name, reason, target.bucket)
+    _bucket_access[key] = (time.monotonic(), reason)
+    return reason
+
+
 def _influx_targets(state: RuntimeState) -> list:
     return sorted((t for t in state.config.influxdb.targets if t.enabled), key=lambda t: t.priority)
 
@@ -268,7 +300,9 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
             return {"error": f"More than {_EXPORT_MAX_ROWS} rows: choose a larger interval or a shorter range"}, 400
     bucket, bucket_res = pick_history_bucket(
         target, start_ms, every_s, int(datetime.now(timezone.utc).timestamp() * 1000))
+    wanted_every_s = every_s
     every_s = max(every_s, bucket_res)       # no finer than what the bucket holds
+    fallback = None                          # set when the history bucket may not be read
     strips = {s.id: s.name_strip_prefixes for s in state.config.servers.servers}
     subs = {(s.server_id, s.node_id): s for s in state.config.subscriptions.subscriptions}
 
@@ -285,6 +319,14 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
                                    timeout=120_000 if export or end_ms - start_ms > _LONG_RANGE_MS
                                    else 30_000) as client:
         query_api = client.query_api()
+
+        if bucket != target.bucket:
+            denied = await _bucket_denied(query_api, target, bucket)
+            if denied:
+                # The token may not read the downsampled bucket (or it is gone):
+                # the main bucket has the values too, only slower for long ranges
+                fallback = {"bucket": bucket, "reason": denied}
+                bucket, bucket_res, every_s = target.bucket, 0, wanted_every_s
 
         async def fast(measurement: str, field: str) -> list[list]:
             flux = history_flux_fast(bucket, measurement, field, target.type_suffix, start, stop, every_s, agg)
@@ -342,7 +384,7 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
         # Signals side by side (a few at a time) instead of one after the other
         results = await asyncio.gather(*(one(item) for item in body.get("signals", [])))
     return {"bucket_seconds": every_s, "target": target.display_name, "agg": agg,
-            "bucket": bucket, "bucket_resolution": bucket_res,
+            "bucket": bucket, "bucket_resolution": bucket_res, "fallback": fallback,
             "slow": {"count": len(slow_why), "reason": slow_why[0]} if slow_why else None,
             "error": errors[0] if errors else None, "signals": list(results)}, 200
 

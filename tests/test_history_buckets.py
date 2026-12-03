@@ -125,6 +125,7 @@ async def test_history_reads_a_long_range_from_the_downsampled_bucket(async_clie
 
     monkeypatch.setattr(chart, "InfluxDBClientAsync", FakeClient)
     monkeypatch.setattr(chart, "_slow_signals", {})
+    monkeypatch.setattr(chart, "_bucket_access", {})
     now = int(datetime.now(timezone.utc).timestamp() * 1000)
     body = {"signals": [{"server_id": "hs", "node_id": "hn"}], "target_id": "hb2", "points": 1000}
     year = (await async_client.post("/chart/history/data", json={**body, "from": now - 365 * DAY, "to": now})).json()
@@ -214,3 +215,50 @@ async def test_init_route_saves_the_fields_and_reports_errors(async_client, monk
     assert bad.status_code == 502 and "403" in bad.json()["error"] and target.history_buckets == []
     page = await async_client.get("/config/influxdb/hb3/edit")
     assert "Initialize buckets for archiving" in page.text and "info-icon" in page.text
+
+
+@pytest.mark.asyncio
+async def test_history_falls_back_to_the_main_bucket_when_the_token_may_not_read(async_client, monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import app.main as main_mod
+    import app.routers.chart as chart
+    from app.config import SubscriptionConfig
+    from influxdb_client.rest import ApiException
+
+    state = main_mod.app.state.runtime
+    t = _target()
+    t.id, t.url, t.token = "hb4", "http://x", "t"
+    state.config.influxdb.targets.append(t)
+    state.config.subscriptions.subscriptions.append(SubscriptionConfig(server_id="fs", node_id="fn"))
+    seen = []
+    when = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    class FakeQuery:
+        async def query(self, flux, org=None):
+            seen.append(flux)
+            if 'from(bucket: "raw")' not in flux:
+                raise ApiException(status=404, reason="Not Found")
+            recs = [SimpleNamespace(values={"agg": a}, get_time=lambda: when, get_value=lambda v=v: v)
+                    for a, v in (("sum", 6.0), ("count", 2.0), ("min", 1.0), ("max", 5.0))]
+            return [SimpleNamespace(records=recs)]
+
+    class FakeClient:
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def query_api(self): return FakeQuery()
+
+    monkeypatch.setattr(chart, "InfluxDBClientAsync", FakeClient)
+    monkeypatch.setattr(chart, "_slow_signals", {})
+    monkeypatch.setattr(chart, "_bucket_access", {})
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    body = {"signals": [{"server_id": "fs", "node_id": "fn"}], "target_id": "hb4", "points": 1000,
+            "from": now - 365 * DAY, "to": now}
+    data = (await async_client.post("/chart/history/data", json=body)).json()
+    assert data["bucket"] == "raw" and data["bucket_resolution"] == 0
+    assert data["fallback"]["bucket"] == "archive" and "404" in data["fallback"]["reason"]
+    assert data["error"] is None and data["signals"][0]["points"] == [[int(when.timestamp() * 1000), 3.0, 1.0, 5.0]]
+    probes = sum('from(bucket: "archive")' in f for f in seen)
+    await async_client.post("/chart/history/data", json=body)
+    assert sum('from(bucket: "archive")' in f for f in seen) == probes == 1     # remembered, not asked again
