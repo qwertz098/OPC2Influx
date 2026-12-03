@@ -433,6 +433,33 @@ async function detectHistoryBuckets(btn, targetId) {
   }
 }
 
+// InfluxDB target form: create the listed buckets and their downsampling tasks in InfluxDB
+async function initHistoryBuckets(btn, targetId) {
+  const form = btn.closest('form');
+  const msg = form.querySelector('[data-detect-msg]');
+  const text = form.elements['history_buckets'].value.trim();
+  if (!text) { msg.textContent = 'Enter the buckets first, e.g. "medium, 1m, 365d" and "archive, 15m".'; return; }
+  if (!confirm('Create these buckets and their downsampling tasks in InfluxDB, where they do not exist yet?\n\n' +
+               text + '\n\nExisting buckets and tasks are left as they are.')) return;
+  btn.disabled = true;
+  msg.textContent = 'Creating …';
+  try {
+    const resp = await fetch(`/config/influxdb/${targetId}/history-buckets/init`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({history_buckets: text, history_raw_days: form.elements['history_raw_days'].value}),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || resp.statusText);
+    form.elements['history_buckets'].value = data.text;       // new buckets carry "since <today>"
+    msg.textContent = data.report.join(' · ') + ' · History fields saved.';
+  } catch (e) {
+    msg.textContent = 'Not done: ' + e.message + '. If access was denied: the token needs the right to create buckets and tasks.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function initSideSplits() {
   document.querySelectorAll('[data-side-split]').forEach(box => {
     const key = 'sideSplit:' + box.dataset.sideSplit;

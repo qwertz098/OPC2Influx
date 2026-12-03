@@ -9,7 +9,9 @@ from app.config import (
     save_influxdb,
 )
 from app.dependencies import get_state
-from app.influxdb.bucket_admin import detect_history_buckets_of, get_bucket_retention, set_bucket_retention
+from app.influxdb.bucket_admin import (
+    detect_history_buckets_of, get_bucket_retention, init_history_buckets, set_bucket_retention,
+)
 from app.state import RuntimeState
 
 router = APIRouter(prefix="/config/influxdb")
@@ -91,6 +93,31 @@ async def detect_history_buckets_route(target_id: str, state: RuntimeState = Dep
     except Exception as exc:
         return JSONResponse({"error": str(exc)[:300] or type(exc).__name__}, status_code=502)
     return JSONResponse({"raw_days": raw_days, "text": history_buckets_text(buckets), "count": len(buckets)})
+
+
+@router.post("/{target_id}/history-buckets/init")
+async def init_history_buckets_route(target_id: str, request: Request, state: RuntimeState = Depends(get_state)):
+    """Creates the buckets of the form's History field and their downsampling
+    tasks in InfluxDB where they are missing, and saves the History fields.
+    Body: {"history_buckets": text, "history_raw_days": number}."""
+    target = next((t for t in state.config.influxdb.targets if t.id == target_id), None)
+    if target is None:
+        return JSONResponse({"error": "Target not found"}, status_code=404)
+    body = await request.json()
+    try:
+        buckets = parse_history_buckets(str(body.get("history_buckets") or ""))
+        raw_days = max(0.0, float(body.get("history_raw_days") or 0))
+    except (TypeError, ValueError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    if not buckets:
+        return JSONResponse({"error": "Enter at least one bucket (name, resolution, retention)"}, status_code=400)
+    try:
+        report = await init_history_buckets(target, buckets)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)[:300] or type(exc).__name__}, status_code=502)
+    target.history_buckets, target.history_raw_days = buckets, raw_days
+    save_influxdb(state.config.influxdb, state.config_dir)
+    return JSONResponse({"ok": True, "report": report, "text": history_buckets_text(buckets)})
 
 
 @router.post("/{target_id}/update")

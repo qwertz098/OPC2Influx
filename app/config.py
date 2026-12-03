@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import datetime
 import uuid
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -243,6 +244,7 @@ class HistoryBucketConfig(BaseModel):
     bucket: str
     resolution_seconds: int = 60     # one value per … seconds
     retention_days: float = 0        # how far back it reaches; 0 = forever
+    since: str = ""                  # YYYY-MM-DD: holds values from this day on ("" = always had them)
 
 
 _DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 7 * 86400, "y": 365 * 86400}
@@ -257,20 +259,29 @@ def _duration_seconds(text: str) -> int:
 
 
 def parse_history_buckets(text: str) -> list[HistoryBucketConfig]:
-    """One bucket per line: name, resolution[, retention] — e.g. "medium, 1m, 365d"
-    or "archive, 15m" (no retention = forever)."""
+    """One bucket per line: name, resolution[, retention][, since YYYY-MM-DD] —
+    e.g. "medium, 1m, 365d" or "archive, 15m, since 2026-12-03" (no retention =
+    forever; since = the bucket has values from that day on only)."""
     out = []
     for line in text.splitlines():
         parts = [p.strip() for p in line.split(",")]
         if not parts[0]:
             continue
+        since = ""
+        if parts[-1].lower().startswith("since"):
+            since = parts.pop()[5:].strip()
+            try:
+                datetime.strptime(since, "%Y-%m-%d")
+            except ValueError:
+                raise ValueError(f"'{line.strip()}': since needs a date like 2026-12-03") from None
         if len(parts) < 2 or len(parts) > 3:
             raise ValueError(f"'{line.strip()}': expected name, resolution[, retention]")
         resolution = _duration_seconds(parts[1])
         if resolution < 1:
             raise ValueError(f"'{line.strip()}': the resolution must be at least 1 s")
         keep = _duration_seconds(parts[2]) / 86400 if len(parts) == 3 and parts[2] else 0
-        out.append(HistoryBucketConfig(bucket=parts[0], resolution_seconds=resolution, retention_days=keep))
+        out.append(HistoryBucketConfig(bucket=parts[0], resolution_seconds=resolution, retention_days=keep,
+                                       since=since))
     return out
 
 
@@ -286,6 +297,7 @@ def history_buckets_text(buckets: list[HistoryBucketConfig]) -> str:
     return "\n".join(
         f"{b.bucket}, {_duration_text(b.resolution_seconds)}"
         + (f", {_duration_text(b.retention_days * 86400)}" if b.retention_days else "")
+        + (f", since {b.since}" if b.since else "")
         for b in buckets)
 
 
