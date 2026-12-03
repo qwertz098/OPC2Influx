@@ -258,7 +258,7 @@ The **References** tab keeps characteristic values for later comparison, e.g. at
 - **Capture values** writes one row with the current value of every signal, the time, your name / initials (remembered in the browser) and an optional comment. The values come from the latest poll; a signal that has not been polled yet is read from its server.
 - Each value carries a quality: ⚠ = the server was not connected (last known value), – = no value.
 - Comments can be changed later; rows are deleted after a confirmation.
-- **Export CSV**: all rows, oldest first, with the time in the browser's zone and in UTC; standard (`,` and `.`) or Excel German (`;` and `,`).
+- **Export CSV**: all rows, oldest first, with the time in the browser's zone and in UTC; standard (`,` and `.`), Excel German (`;` and `,`) or Excel with decimal point (`;` and `.`).
 - **Automatic capture** (optional, per table): a condition like an alarm rule (signal, `<` `=` `>` `<>`, value, delay). Each time it becomes true, one **event** is written: the rows before it (from a buffer in memory, e.g. the last 10 s in 1 s steps), the trigger row with the comment "Auto: …" and optionally rows after it. All rows of an event share its number and show their offset to the trigger (⚡ 3 −2 s); "Delete event" removes them together. The next event needs the condition to clear after the rows after it are written; a condition that is already true when the trigger is saved or the app starts does not count. At most 300 rows before and 300 after; the CSV has the columns Event and Offset (s).
 - Rows are stored in `references.db` in the data directory, with each signal's label and unit at capture time, so old rows stay correct when the signals of a table change. Table definitions are in `reference_tables.yaml` (part of the configuration backup); the rows themselves are not in the backup.
 
@@ -341,10 +341,15 @@ The **Historical Data Viewer** link at the bottom opens a query interface where 
 
 ### CSV Export
 
-Each SQLite target has an **Export CSV** button that downloads the recorded data:
+Each SQLite target has an **Export CSV** button. Its dialog lets you choose:
 
-- **Single server** — downloads a `.csv` file with a `time` column and one column per signal (measurement name as header)
-- **Multiple servers** — downloads a `.zip` containing one `.csv` per server table
+- **Signals** — all or a selection (with search)
+- **Time range** — entered in local time; the file has the time in UTC
+- **Downsampling** — none (every snapshot) or 1 min / 5 min / 15 min / 1 h / 1 day, as average, minimum, maximum or last value
+- **Format** — standard (`,` and `.`), Excel German (`;` and decimal comma) or Excel with decimal point (`;` and `.`); both Excel formats open directly in Excel
+- **ZIP** — optionally packed
+
+The dialog estimates rows and size before the download and warns above 50 MB and above Excel's row limit; exports over 1 GB are refused. Signals of several servers are merged into one file on their timestamp.
 
 Column headers use the current subscription measurement names. Columns for deleted subscriptions fall back to the raw sanitized column name.
 

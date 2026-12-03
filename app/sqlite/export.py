@@ -19,7 +19,10 @@ from typing import Iterable, Iterator
 # Downsampling bucket sizes offered in the dialog (key → seconds; "" = raw).
 INTERVALS: dict[str, int] = {"": 0, "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 METHODS = ("avg", "min", "max", "last")
-FORMATS = ("standard", "excel_de")
+# standard: "," and "." · excel_de: ";" and decimal comma · excel_dot: ";" and decimal point
+# (Excel with English number settings). Both Excel formats start with a BOM.
+FORMATS = ("standard", "excel_de", "excel_dot")
+EXCEL_FORMATS = ("excel_de", "excel_dot")
 
 EXCEL_MAX_ROWS = 1_048_576
 WARN_BYTES = 50 * 1024 * 1024
@@ -258,7 +261,8 @@ def _headers(spec: ExportSpec, labels: dict[str, str]) -> list[str]:
 
 def iter_csv(db: sqlite3.Connection, spec: ExportSpec, labels: dict[str, str]) -> Iterator[str]:
     """Yield CSV text in chunks; tables are merged on their timestamp/bucket."""
-    excel = spec.fmt == "excel_de"
+    excel = spec.fmt in EXCEL_FORMATS
+    comma = spec.fmt == "excel_de"          # decimal comma
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=";" if excel else ",")
     if excel:
@@ -277,7 +281,7 @@ def iter_csv(db: sqlite3.Connection, spec: ExportSpec, labels: dict[str, str]) -
     for n, (key, group) in enumerate(itertools.groupby(merged, key=lambda r: r[0]), 1):
         out = [""] * width
         for _, i, values in group:
-            out[offsets[i]:offsets[i + 1]] = [_format_value(v, excel) for v in values]
+            out[offsets[i]:offsets[i + 1]] = [_format_value(v, comma) for v in values]
         writer.writerow([key] + out)
         if n % _CHUNK_ROWS == 0:
             yield buf.getvalue()

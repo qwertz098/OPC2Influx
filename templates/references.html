@@ -40,6 +40,7 @@
       <select class="select select-sm" id="csvFormat" style="width:auto" title="CSV format">
         <option value="standard">CSV ( , and . )</option>
         <option value="excel_de">CSV Excel, German ( ; and , )</option>
+        <option value="excel_dot">CSV Excel, decimal point ( ; and . )</option>
       </select>
       <button type="button" class="btn btn-tool btn-xs" onclick="refExport('{{ current.id }}')">Export CSV</button>
       <form action="/references/tables/{{ current.id }}/delete" method="post" style="display:inline"
