@@ -64,7 +64,9 @@
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label">Aggregation</label>
+          <label class="form-label">Aggregation
+            <span class="info-icon" title="Note for true / false signals: with Average they become a number, not true or false. true counts as 1, false as 0, so the result is the share of the interval the signal was on, e.g. 0.6 = on in 6 of 10 snapshots.&#10;&#10;Average: mean of the values of the interval.&#10;Minimum / Maximum: smallest / largest value; for true / false signals 0 or 1 (was off / on at least once).&#10;Last value: the last snapshot of the interval, unchanged (true / false stay as they are).&#10;&#10;Text values are left empty except with Last value.&#10;The choice applies to all selected signals."><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/><path d="M8 7.2v4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+          </label>
           <select class="select" name="method" disabled>
             <option value="avg">Average</option>
             <option value="min">Minimum</option>
