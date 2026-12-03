@@ -1,25 +1,32 @@
 # OpcUA → InfluxDB
 
-A web-based gateway that bridges OPC UA servers to InfluxDB and SQLite databases — SQLite mainly as a local backup.
-Browse OPC UA node trees, subscribe to signals, and record time-series data — all configured through a browser UI.
+A web-based gateway that bridges OPC UA servers and Modbus TCP devices to InfluxDB and SQLite databases — SQLite mainly as a local backup.
+Browse OPC UA node trees or list Modbus registers, subscribe to signals, and record time-series data. Alarm rules, e-mail reports, reference tables and Modbus outputs build on the same signals — all configured through a browser UI.
 
 ## Concept
 
 ```
- OPC UA Servers         This App              Storage
- ┌──────────┐      ┌───────────────┐      ┌───────────┐
- │ PLC / DCS│─────▶│ Subscriptions │─────▶│  InfluxDB │
- │ Sensors  │      │ + Polling     │      │  SQLite   │
- └──────────┘      └───────────────┘      └───────────┘
-                          │
-                     Web UI @ :8000
-                     Dashboard · Browser
-                     Chart · Subscriptions
-                     Servers · Tags · Alerts
-                     Settings
+ Sources                 This App                  Storage
+ ┌────────────────┐      ┌──────────────────┐      ┌───────────────────┐
+ │ OPC UA servers │─────▶│ Subscriptions    │─────▶│ InfluxDB          │
+ │ (PLC / DCS)    │      │ + Polling        │      │ SQLite (backup)   │
+ │                │      │                  │      └───────────────────┘
+ │ Modbus TCP     │      │ Alarm rules      │       Notifications / Outputs
+ │ devices        │      │ Reports          │      ┌───────────────────┐
+ └────────────────┘      │ Reference tables │─────▶│ E-mail (SMTP)     │
+                         │ Outputs          │      │ Modbus TCP server │
+                         └──────────────────┘      │ Modbus writes     │
+                                  │                └───────────────────┘
+                         Web UI @ :8000
+                         Dashboard · Browser · Subscriptions
+                         Chart · History · References · Outputs
+                         Servers · InfluxDB · SQLite · Tags
+                         Alerts · Settings
 ```
 
-The app connects to one or more OPC UA servers, subscribes to selected variables at configurable intervals, and writes the values to InfluxDB (and/or SQLite targets). A live chart lets you inspect any signal in real time without recording it.
+The app connects to one or more OPC UA servers and Modbus TCP devices, polls the selected variables and registers at configurable intervals, and writes the values to InfluxDB (and/or SQLite targets). A live chart lets you inspect any signal in real time without recording it.
+
+The same values feed the alarm rules and periodic reports (sent by e-mail), the reference tables, and the outputs: the app can serve values as a Modbus TCP server and write them to external Modbus devices.
 
 ---
 
