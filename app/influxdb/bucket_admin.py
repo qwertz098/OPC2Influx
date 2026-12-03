@@ -9,12 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from datetime import datetime, timezone
 
-from influxdb_client import InfluxDBClient
+from influxdb_client import InfluxDBClient, TaskCreateRequest
 from influxdb_client.domain.bucket_retention_rules import BucketRetentionRules
 from influxdb_client.rest import ApiException
 
-from app.config import HistoryBucketConfig, InfluxTargetConfig, resolve_env_strict
+from app.config import HistoryBucketConfig, InfluxTargetConfig, _duration_text, resolve_env_strict
 
 
 def _clean_api_error(exc: ApiException) -> str:
@@ -148,3 +149,63 @@ def _sync_detect_history_buckets(cfg: InfluxTargetConfig) -> tuple[float, list[H
 
 async def detect_history_buckets_of(cfg: InfluxTargetConfig) -> tuple[float, list[HistoryBucketConfig]]:
     return await asyncio.to_thread(_sync_detect_history_buckets, cfg)
+
+
+def archive_task(main: str, bucket: HistoryBucketConfig) -> tuple[str, str]:
+    """(name, Flux) of the task that fills a history bucket: every run copies the
+    last value of each window (the bucket's resolution) from the main bucket.
+    It runs every 4 windows, at least every 5 minutes, a little after the full
+    time so that late values are included."""
+    every = max(300, 4 * bucket.resolution_seconds)
+    offset = max(60, min(300, every // 5))
+    name = f"{main}-to-{bucket.bucket}"
+    flux = (
+        f'option task = {{name: {json.dumps(name)}, every: {_duration_text(every)}, offset: {_duration_text(offset)}}}\n\n'
+        f'from(bucket: {json.dumps(main)})\n'
+        f'    |> range(start: -task.every)\n'
+        f'    |> aggregateWindow(every: {_duration_text(bucket.resolution_seconds)}, fn: last, createEmpty: false)\n'
+        f'    |> to(bucket: {json.dumps(bucket.bucket)})\n'
+    )
+    return name, flux
+
+
+def _sync_init_history_buckets(cfg: InfluxTargetConfig, buckets: list[HistoryBucketConfig]) -> list[str]:
+    """Creates what is missing in InfluxDB: each bucket (with its retention) and
+    a task that fills it. Existing buckets and tasks are left as they are, the
+    main bucket is never changed. Returns one line per bucket on what was done."""
+    report = []
+    with InfluxDBClient(url=cfg.url, token=resolve_env_strict(cfg.token), org=cfg.org) as client:
+        try:
+            api, tasks_api = client.buckets_api(), client.tasks_api()
+            if api.find_bucket_by_name(cfg.bucket) is None:
+                raise ValueError(f"Bucket '{cfg.bucket}' not found (or the token may not read it)")
+            fluxes = [t.flux or "" for t in tasks_api.find_tasks(limit=100) or []]
+            for b in buckets:
+                if b.bucket == cfg.bucket:
+                    continue
+                done = []
+                if api.find_bucket_by_name(b.bucket) is None:
+                    rules = (BucketRetentionRules(type="expire", every_seconds=int(b.retention_days * 86400))
+                             if b.retention_days else None)
+                    api.create_bucket(bucket_name=b.bucket, retention_rules=rules, org=cfg.org,
+                                      description=f"Downsampled copy of {cfg.bucket} (OPC2Influx History)")
+                    b.since = datetime.now(timezone.utc).strftime("%Y-%m-%d")    # empty before today
+                    done.append("bucket created")
+                else:
+                    done.append("bucket exists")
+                if any(re.search(r'\bto\(\s*bucket:\s*"' + re.escape(b.bucket) + '"', f) for f in fluxes):
+                    done.append("a task already writes to it")
+                else:
+                    name, flux = archive_task(cfg.bucket, b)
+                    tasks_api.create_task(task_create_request=TaskCreateRequest(
+                        org=cfg.org, flux=flux, status="active",
+                        description=f"Fills {b.bucket} for the OPC2Influx History page"))
+                    done.append(f"task {name} created")
+                report.append(f"{b.bucket}: " + ", ".join(done))
+        except ApiException as exc:
+            raise ValueError(_clean_api_error(exc)) from exc
+    return report
+
+
+async def init_history_buckets(cfg: InfluxTargetConfig, buckets: list[HistoryBucketConfig]) -> list[str]:
+    return await asyncio.to_thread(_sync_init_history_buckets, cfg, buckets)

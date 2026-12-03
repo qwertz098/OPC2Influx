@@ -195,10 +195,23 @@ def pick_history_bucket(target, start_ms: int, every_s: int, now_ms: int) -> tup
     one that still has at least one value per chart window (every_s) is taken:
     nothing visible is lost, and InfluxDB reads far fewer values. If all are
     coarser than the window, the finest one; if none reaches back far enough,
-    the one that reaches back furthest.
+    the one that reaches back furthest. A bucket with "since" (created later
+    than the data began) only counts for ranges that start after that day.
     """
+    def reach_days(b) -> float:
+        """Days back the bucket has values for: its retention, or less if it is newer."""
+        days = b.retention_days
+        if b.since:
+            try:
+                first = datetime.strptime(b.since, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                age = max(0.001, (now_ms - first.timestamp() * 1000) / 86_400_000)
+                days = min(days, age) if days else age
+            except ValueError:
+                pass
+        return days
+
     cands = [(target.bucket, 0, target.history_raw_days)]
-    cands += [(b.bucket, b.resolution_seconds, b.retention_days) for b in target.history_buckets]
+    cands += [(b.bucket, b.resolution_seconds, reach_days(b)) for b in target.history_buckets]
     age_days = (now_ms - start_ms) / 86_400_000
     reach = [c for c in cands if not c[2] or c[2] >= age_days]
     if not reach:

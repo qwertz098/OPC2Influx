@@ -136,3 +136,81 @@ async def test_history_reads_a_long_range_from_the_downsampled_bucket(async_clie
     old = (await async_client.post("/chart/history/data", json={
         **body, "from": now - 60 * DAY, "to": now - 60 * DAY + 600_000})).json()
     assert old["bucket"] == "medium" and old["bucket_seconds"] == 60 and "every: 60s" in seen[-1]
+
+
+def test_new_bucket_counts_only_for_ranges_after_it_was_set_up():
+    from datetime import datetime, timezone
+    now = int(datetime(2026, 12, 13, tzinfo=timezone.utc).timestamp() * 1000)
+    t = InfluxTargetConfig(bucket="raw", history_buckets=parse_history_buckets(
+        "medium, 1m, 365d, since 2026-12-03\narchive, 15m, since 2026-12-03"))
+    assert history_buckets_text(t.history_buckets).splitlines()[1] == "archive, 15m, since 2026-12-03"
+    assert pick_history_bucket(t, now - 5 * DAY, 432, now) == ("medium", 60)       # after the set-up
+    assert pick_history_bucket(t, now - 365 * DAY, 31536, now) == ("raw", 0)       # before: only raw has it
+    with pytest.raises(ValueError):
+        parse_history_buckets("medium, 1m, since yesterday")
+
+
+def test_init_creates_only_what_is_missing(monkeypatch):
+    import app.influxdb.bucket_admin as admin
+    created = {"buckets": [], "tasks": []}
+
+    class Buckets:
+        def find_bucket_by_name(self, name):
+            return object() if name in ("raw", "medium") else None
+        def create_bucket(self, bucket_name=None, retention_rules=None, org=None, description=None):
+            created["buckets"].append((bucket_name, retention_rules.every_seconds if retention_rules else 0))
+
+    class Tasks:
+        def find_tasks(self, **kw):
+            return [type("T", (), {"flux": 'from(bucket: "raw") |> aggregateWindow(every: 1m, fn: last) |> to(bucket: "medium")'})()]
+        def create_task(self, task_create_request=None):
+            created["tasks"].append(task_create_request.flux)
+
+    class Client:
+        def __init__(self, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def buckets_api(self): return Buckets()
+        def tasks_api(self): return Tasks()
+
+    monkeypatch.setattr(admin, "InfluxDBClient", Client)
+    buckets = parse_history_buckets("medium, 1m, 365d\narchive, 15m\nyear, 1h, 730d")
+    report = admin._sync_init_history_buckets(InfluxTargetConfig(bucket="raw", token="t"), buckets)
+    assert created["buckets"] == [("archive", 0), ("year", 730 * 86400)]
+    assert len(created["tasks"]) == 2 and 'to(bucket: "archive")' in created["tasks"][0]
+    assert "aggregateWindow(every: 15m, fn: last, createEmpty: false)" in created["tasks"][0]
+    assert 'every: 1h, offset: 5m' in created["tasks"][0] and 'from(bucket: "raw")' in created["tasks"][1]
+    assert report[0] == "medium: bucket exists, a task already writes to it"
+    assert report[1] == "archive: bucket created, task raw-to-archive created"
+    assert buckets[0].since == "" and buckets[1].since and buckets[2].since      # new ones: empty before today
+
+
+@pytest.mark.asyncio
+async def test_init_route_saves_the_fields_and_reports_errors(async_client, monkeypatch):
+    import app.main as main_mod
+    import app.routers.influxdb_config as router_mod
+
+    target = InfluxTargetConfig(id="hb3", url="http://x", token="t", bucket="raw")
+    main_mod.app.state.runtime.config.influxdb.targets.append(target)
+
+    async def fake_init(cfg, buckets):
+        buckets[0].since = "2026-12-03"
+        return ["medium: bucket created, task raw-to-medium created"]
+    monkeypatch.setattr(router_mod, "init_history_buckets", fake_init)
+    ok = await async_client.post("/config/influxdb/hb3/history-buckets/init",
+                                 json={"history_buckets": "medium, 1m, 365d", "history_raw_days": "30"})
+    assert ok.json() == {"ok": True, "report": ["medium: bucket created, task raw-to-medium created"],
+                         "text": "medium, 1m, 365d, since 2026-12-03"}
+    assert target.history_raw_days == 30 and target.history_buckets[0].since == "2026-12-03"
+
+    empty = await async_client.post("/config/influxdb/hb3/history-buckets/init", json={"history_buckets": ""})
+    assert empty.status_code == 400
+
+    async def denied(cfg, buckets):
+        raise ValueError("InfluxDB rejected the request (403 Forbidden): insufficient permissions")
+    monkeypatch.setattr(router_mod, "init_history_buckets", denied)
+    target.history_buckets = []
+    bad = await async_client.post("/config/influxdb/hb3/history-buckets/init", json={"history_buckets": "a, 1m"})
+    assert bad.status_code == 502 and "403" in bad.json()["error"] and target.history_buckets == []
+    page = await async_client.get("/config/influxdb/hb3/edit")
+    assert "Initialize buckets for archiving" in page.text and "info-icon" in page.text
