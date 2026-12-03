@@ -14,7 +14,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterable, Optional
 
 from app.config import ReportConfig, resolve_data_path
 from app.reports import periods as P
@@ -49,15 +49,18 @@ def save_sent(sent: dict) -> None:
     tmp.replace(path)
 
 
-def mark_current_as_sent(state: "RuntimeState", report: ReportConfig) -> None:
-    """A new or changed report starts with the next period, not with the one already due."""
+def mark_current_as_sent(state: "RuntimeState", report: ReportConfig,
+                         kinds: Optional[Iterable[str]] = None) -> None:
+    """A new, re-enabled or changed report starts with the next period, not with the
+    one already due. ``kinds`` limits it to some periods (default: all)."""
     cfg = state.config.reports
     now = P.wall_now(cfg.timezone)
     send_time = P.parse_send_time(cfg.send_time)
     sent = load_sent()
     entry = sent.setdefault(report.id, {})
-    for kind in P.PERIODS:
-        entry.setdefault(kind, P.due_period(kind, now, send_time, cfg.timezone).key)
+    for kind in (P.PERIODS if kinds is None else kinds):
+        key = P.due_period(kind, now, send_time, cfg.timezone).key
+        entry[kind] = max(entry.get(kind) or "", key)
     save_sent(sent)
 
 
@@ -67,6 +70,11 @@ async def send_report(state: "RuntimeState", report: ReportConfig, period: P.Per
         raise RuntimeError("Email is not available")
     tz_mode = state.config.reports.timezone
     fig = await compute(state, report, period)
+    failed = [s for s in fig.signals if s.query_failed]
+    if failed and len(failed) == len(fig.signals):
+        # InfluxDB did not answer at all: a mail of error lines helps nobody, and
+        # raising lets the scheduler try again instead of marking the period as sent
+        raise RuntimeError(f"InfluxDB query failed: {failed[0].error}")
     await state.alert_manager.send_report(report.recipients, subject(fig),
                                           text_body(fig, tz_mode), html_body(fig, tz_mode))
     logger.info("Report sent: %s %s to %s", report.name, period.key, ", ".join(report.recipients))
@@ -99,7 +107,10 @@ class ReportScheduler:
                 if not getattr(report, kind):
                     continue
                 period = P.due_period(kind, now, send_time, cfg.timezone)
-                if sent.get(report.id, {}).get(kind) == period.key:
+                # >= : a changed send time or time base can make an older period
+                # "due" again; what was sent already is never sent a second time.
+                # The keys of one kind sort by time.
+                if (sent.get(report.id, {}).get(kind) or "") >= period.key:
                     continue
                 failed = self._failed.get((report.id, kind))
                 if failed and datetime.now(timezone.utc) - failed < RETRY_AFTER:

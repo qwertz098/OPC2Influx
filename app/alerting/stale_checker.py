@@ -25,6 +25,8 @@ class StaleValueChecker:
 
     def __init__(self) -> None:
         self._alerted: dict[str, bool] = {}  # rule.id → already alerted for the current stale episode
+        self._suppressed: set[str] = set()        # rules skipped in the last check (server disconnected)
+        self._resumed_at: dict[str, float] = {}   # rule.id → monotonic time the server was back
 
     async def run(self, state: "RuntimeState") -> None:
         while True:
@@ -55,13 +57,19 @@ class StaleValueChecker:
                 continue
 
             if rule.suppress_on_disconnect and (mgr is None or not mgr.is_connected(sub.server_id)):
+                self._suppressed.add(rule.id)
                 continue
+            if rule.id in self._suppressed:
+                # Back after a disconnect: the outage does not count as "unchanged",
+                # the window starts anew
+                self._suppressed.discard(rule.id)
+                self._resumed_at[rule.id] = time.monotonic()
 
             sub_state = engine._sub_state.get(sub.id)
             if sub_state is None:
                 continue  # no poll has completed for this subscription yet
 
-            elapsed = time.monotonic() - sub_state.last_changed_at
+            elapsed = time.monotonic() - max(sub_state.last_changed_at, self._resumed_at.get(rule.id, 0.0))
             window_seconds = rule.window_ms / 1000.0
 
             if elapsed <= window_seconds:

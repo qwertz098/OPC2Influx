@@ -111,6 +111,11 @@ class InfluxTargetWriter:
         self._last_schema_warn: float = 0.0
         # (measurement, tags, field) → escaped line prefix; series repeat every poll
         self._prefix_cache: dict[tuple, str] = {}
+        # Batch taken from the queue and not yet written: retried after a failure,
+        # and written once more when the writer is stopped
+        self._pending: list[WritePoint] = []
+        self._dropped = 0                 # points dropped since the last "queue full" log line
+        self._last_drop_warn: float = 0.0
 
     def config_changed(self, cfg: InfluxTargetConfig) -> bool:
         return self._snapshot != (cfg.model_dump(), resolve_env(cfg.token))
@@ -138,6 +143,10 @@ class InfluxTargetWriter:
     async def stop(self) -> None:
         if self._task:
             self._task.cancel()
+            # The task writes what is still queued when it is cancelled:
+            # the client must stay open until it is done
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
         if self._client:
             await self._client.close()
 
@@ -145,14 +154,50 @@ class InfluxTargetWriter:
         try:
             self._queue.put_nowait(point)
         except asyncio.QueueFull:
-            logger.warning("InfluxDB queue full for target %s — dropping point", self.cfg.id)
+            # One line per minute, not one per point: a target that is down
+            # would otherwise flood the log
+            self._dropped += 1
+            now = time.monotonic()
+            if now - self._last_drop_warn >= 60.0:
+                logger.warning("InfluxDB queue full for target %s — %d point(s) dropped",
+                               self.cfg.id, self._dropped)
+                self._last_drop_warn = now
+                self._dropped = 0
+
+    @staticmethod
+    def _retryable(exc: Exception) -> bool:
+        """False for a request InfluxDB will never accept (bad line, too large):
+        retrying it would block everything behind it."""
+        return not (isinstance(exc, ApiException) and exc.status in (400, 413))
 
     async def _flush_loop(self) -> None:
-        flush_interval = self.cfg.batch.flush_interval_ms / 1000.0
-        batch_size = self.cfg.batch.size
+        # Guard against 0 / negative settings: an empty batch that never waits
+        # would spin without ever yielding to the event loop
+        flush_interval = max(0.05, self.cfg.batch.flush_interval_ms / 1000.0)
+        batch_size = max(1, self.cfg.batch.size)
+        retry_delay = 1.0
 
         while True:
             try:
+                if self._pending:
+                    # The last write failed: the same batch again, the queue
+                    # (bounded) buffers what arrives meanwhile
+                    await asyncio.sleep(retry_delay)
+                    try:
+                        await self._write_batch(self._pending)
+                    except Exception as exc:
+                        if self._retryable(exc):
+                            # Quick retries until the target counts as down (failover
+                            # takes over after FAILURE_THRESHOLD failures), then back off
+                            if not self.status.connected:
+                                retry_delay = min(retry_delay * 2, 30.0)
+                            continue
+                        logger.error("InfluxDB rejected a batch for %s, %d point(s) dropped: %s",
+                                     self.cfg.id, len(self._pending), exc)
+                    self._pending = []
+                    retry_delay = 1.0
+                    continue
+
                 batch: list[WritePoint] = []
                 deadline = asyncio.get_event_loop().time() + flush_interval
 
@@ -173,11 +218,22 @@ class InfluxTargetWriter:
                         break
 
                 if batch:
-                    await self._write_batch(batch)
+                    self._pending = batch
+                    try:
+                        await self._write_batch(batch)
+                    except Exception as exc:
+                        if self._retryable(exc):
+                            continue          # kept in _pending, retried above
+                        logger.error("InfluxDB rejected a batch for %s, %d point(s) dropped: %s",
+                                     self.cfg.id, len(batch), exc)
+                    self._pending = []
 
             except asyncio.CancelledError:
-                # Flush remaining on shutdown
-                remaining_batch: list[WritePoint] = []
+                # Flush on shutdown: the batch in flight or waiting for its retry,
+                # then what is still queued. Points are idempotent (same series and
+                # time), so a batch that did arrive is harmless to send again.
+                remaining_batch: list[WritePoint] = list(self._pending)
+                self._pending = []
                 while not self._queue.empty():
                     try:
                         remaining_batch.append(self._queue.get_nowait())
@@ -185,9 +241,10 @@ class InfluxTargetWriter:
                         break
                 if remaining_batch:
                     try:
-                        await self._write_batch(remaining_batch)
-                    except Exception:
-                        pass
+                        await asyncio.wait_for(self._write_batch(remaining_batch), timeout=10)
+                    except (Exception, asyncio.CancelledError) as exc:
+                        logger.warning("InfluxDB target %s: %d point(s) not written at stop: %s",
+                                       self.cfg.id, len(remaining_batch), exc or type(exc).__name__)
                 return
             except Exception as exc:
                 logger.error("InfluxDB flush loop error for %s: %s", self.cfg.id, exc)

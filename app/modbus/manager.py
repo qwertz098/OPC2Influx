@@ -82,7 +82,13 @@ class ModbusManager:
 
     async def _connect_loop(self, srv: ServerConfig) -> None:
         status = self._state.server_status[srv.id]
-        host, port = parse_endpoint(srv.endpoint_url)
+        try:
+            host, port = parse_endpoint(srv.endpoint_url)
+        except ValueError:
+            status.connected = False
+            status.last_error = f"invalid address: {srv.endpoint_url}"
+            logger.error("Modbus server %s: invalid address %s", srv.display_name, srv.endpoint_url)
+            return
         while True:
             try:
                 client = ModbusTcpClient(host, port, timeout=max(0.2, srv.modbus.timeout_ms / 1000))

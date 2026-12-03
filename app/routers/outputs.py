@@ -338,6 +338,12 @@ async def save_write(request: Request, state: RuntimeState = Depends(get_state))
         t.data_type = "bool"
     elif t.data_type == "bool":
         return JSONResponse({"error": "Registers need a number type"}, status_code=400)
+    if t.address < 0 or t.address + TYPES[t.data_type][0] > 65536:
+        return JSONResponse({"error": "address must be between 0 and 65535"}, status_code=400)
+    if t.status_address is not None and not 0 <= t.status_address <= 65535:
+        return JSONResponse({"error": "status address must be between 0 and 65535"}, status_code=400)
+    if t.unit_id is not None and not 0 <= t.unit_id <= 255:
+        return JSONResponse({"error": "unit id must be between 0 and 255"}, status_code=400)
     problem = write_overlaps([x for x in targets if x.id != t.id] + [t]).get(t.id)
     if problem:
         return JSONResponse({"error": problem}, status_code=400)
@@ -386,6 +392,8 @@ async def add_writes(request: Request, state: RuntimeState = Depends(get_state))
                                      start_coil if is_bool else start_reg)
         if status and kind == "value":
             t.status_address = _next_free_write(targets + [t], server_id, "coil", 1, start_coil)
+        if t.address + (1 if is_bool else TYPES[dtype][0]) > 65536 or (t.status_address or 0) > 65535:
+            break                         # address range used up
         targets.append(t)
         added += 1
     _save(state)

@@ -30,13 +30,16 @@ function askPrefixChoice(fullPrefix, shortPrefix) {
           'measurements already written, so adding a prefix later would split your ' +
           'history across the long and short names.' +
         '</p>' +
-        '<div class="modal-prefix-line"><span class="text-xs text-muted">Full path:</span> <code>' + (fullPrefix || '(empty)') + '</code></div>' +
-        '<div class="modal-prefix-line" style="margin-bottom:1rem"><span class="text-xs text-muted">Without folder name:</span> <code>' + (shortPrefix || '(empty)') + '</code></div>' +
+        '<div class="modal-prefix-line"><span class="text-xs text-muted">Full path:</span> <code data-prefix="full"></code></div>' +
+        '<div class="modal-prefix-line" style="margin-bottom:1rem"><span class="text-xs text-muted">Without folder name:</span> <code data-prefix="short"></code></div>' +
         '<button class="btn btn-ghost modal-choice" data-choice="full">Strip full path</button>' +
         '<button class="btn btn-ghost modal-choice" data-choice="short">Keep folder name out of prefix</button>' +
         '<button class="btn btn-ghost modal-choice" data-choice="none">No trim — use full node paths</button>' +
         '<button class="btn btn-ghost modal-choice" data-choice="cancel" style="color:var(--red,#ef4444)">Do not subscribe</button>' +
       '</div>';
+    // textContent: the paths are node names from the OPC UA server, never markup
+    overlay.querySelector('[data-prefix="full"]').textContent = fullPrefix || '(empty)';
+    overlay.querySelector('[data-prefix="short"]').textContent = shortPrefix || '(empty)';
     overlay.addEventListener('click', (e) => {
       const choiceBtn = e.target.closest('button[data-choice]');
       if (choiceBtn) {

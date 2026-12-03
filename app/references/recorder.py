@@ -110,9 +110,10 @@ class ReferenceRecorder:
     async def _fire(self, state: "RuntimeState", table: ReferenceTableConfig, now: datetime, raw) -> None:
         trig = table.trigger
         event = store.next_event(table.id)
-        for ts, values in self.buffer.before(table.id, now):
-            store.add_entry(table.id, values, ts=ts, event=event,
-                            offset_s=round((ts - now).total_seconds(), 1))
+        # One transaction for all rows before the trigger (up to a few hundred):
+        # a commit per row would hold up the event loop
+        store.add_entries(table.id, [(ts, values, round((ts - now).total_seconds(), 1))
+                                     for ts, values in self.buffer.before(table.id, now)], event=event)
         label = signal_label(state, trig.subscription_id)
         comment = f"Auto: {label} {trig.condition} {trig.threshold} ({raw})"
         store.add_entry(table.id, await capture(state, table), comment=comment, ts=now, event=event, offset_s=0.0)

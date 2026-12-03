@@ -25,7 +25,7 @@ class _Mail:
     def __init__(self):
         self.sent = []
 
-    async def send_alert(self, key, subject, body, html=None, attachments=None):
+    async def send_alert(self, key, subject, body, html=None, attachments=None, cooldown=None):
         self.sent.append({"subject": subject, "body": body, "html": html, "attachments": attachments})
 
 

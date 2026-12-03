@@ -42,9 +42,9 @@ async def add_target(request: Request, state: RuntimeState = Depends(get_state))
         enabled=True,
         type_suffix=form.get("type_suffix") == "1",
         batch=BatchConfig(
-            size=int(form.get("batch_size", "500")),
-            flush_interval_ms=int(form.get("flush_interval_ms", "1000")),
-            max_retries=int(form.get("max_retries", "3")),
+            size=max(1, int(form.get("batch_size", "500"))),
+            flush_interval_ms=max(50, int(form.get("flush_interval_ms", "1000"))),
+            max_retries=max(0, int(form.get("max_retries", "3"))),
         ),
     )
     state.config.influxdb.targets.append(target)
@@ -97,12 +97,14 @@ async def update_target(
             target.token = token
     target.org = form.get("org", target.org)
     target.bucket = form.get("bucket", target.bucket)
-    target.mode = form.get("mode", target.mode)
+    mode = form.get("mode", target.mode)
+    if mode in ("always", "failover"):      # assignment is not validated by pydantic
+        target.mode = mode
     target.priority = int(form.get("priority", target.priority))
     target.type_suffix = form.get("type_suffix") == "1"
-    target.batch.size = int(form.get("batch_size", target.batch.size))
-    target.batch.flush_interval_ms = int(form.get("flush_interval_ms", target.batch.flush_interval_ms))
-    target.batch.max_retries = int(form.get("max_retries", target.batch.max_retries))
+    target.batch.size = max(1, int(form.get("batch_size", target.batch.size)))
+    target.batch.flush_interval_ms = max(50, int(form.get("flush_interval_ms", target.batch.flush_interval_ms)))
+    target.batch.max_retries = max(0, int(form.get("max_retries", target.batch.max_retries)))
 
     save_influxdb(state.config.influxdb, state.config_dir)
     if state.influx_pool:

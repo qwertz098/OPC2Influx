@@ -34,6 +34,7 @@ class OpcUaClientManager:
         # separately from any client that's actively polling the server.
         self._browse_clients: dict[str, Client] = {}
         self._browse_locks: dict[str, asyncio.Lock] = {}
+        self._closing: set[asyncio.Task] = set()   # background disconnects of dropped sessions
         # Modbus TCP servers are handled here too, so pollers, alarms, charts …
         # read them through the same interface (see app/modbus/manager.py)
         from app.modbus.manager import ModbusManager
@@ -126,6 +127,7 @@ class OpcUaClientManager:
     async def _connect_loop(self, srv: ServerConfig) -> None:
         status = self._state.server_status[srv.id]
         while True:
+            client: Client | None = None
             try:
                 client = await self._make_client(srv)
                 await client.connect()
@@ -142,9 +144,15 @@ class OpcUaClientManager:
                 logger.info("OPC UA connected: %s (%s)", srv.display_name, srv.endpoint_url)
                 # Stay alive — wait until disconnected
                 await self._wait_until_disconnected(srv.id, client)
+                # "Lost" may be a server that was only slow: close the old session
+                # for good, or it stays open next to the new one and uses up the
+                # server's session limit
+                await self._close_quietly(client)
             except asyncio.CancelledError:
+                await self._close_quietly(client)
                 return
             except Exception as exc:
+                await self._close_quietly(client)
                 import re as _re
                 err_str = str(exc)
                 if "Multiple exceptions:" in err_str:
@@ -163,6 +171,16 @@ class OpcUaClientManager:
                     await asyncio.sleep(srv.reconnect_interval_seconds)
                 except asyncio.CancelledError:
                     return
+
+    @staticmethod
+    async def _close_quietly(client: Client | None) -> None:
+        """Best-effort disconnect of a session that is no longer used."""
+        if client is None:
+            return
+        try:
+            await asyncio.wait_for(client.disconnect(), timeout=5)
+        except (Exception, asyncio.CancelledError):
+            pass
 
     async def _wait_until_disconnected(self, server_id: str, client: Client) -> None:
         """Polls session status; returns when connection is lost."""
@@ -254,7 +272,12 @@ class OpcUaClientManager:
         """Drop the browse session so the next get_browse_client() call
         reconnects — self-heal after a failed/stuck browse, no dedicated
         keepalive loop needed since it's only used on demand."""
-        self._browse_clients.pop(server_id, None)
+        client = self._browse_clients.pop(server_id, None)
+        if client is not None:
+            # Close it in the background: just dropping it would leave the session open on the server
+            task = asyncio.create_task(self._close_quietly(client))
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
 
     def is_connected(self, server_id: str) -> bool:
         if server_id not in self._clients:
