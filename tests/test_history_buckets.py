@@ -262,3 +262,43 @@ async def test_history_falls_back_to_the_main_bucket_when_the_token_may_not_read
     probes = sum('from(bucket: "archive")' in f for f in seen)
     await async_client.post("/chart/history/data", json=body)
     assert sum('from(bucket: "archive")' in f for f in seen) == probes == 1     # remembered, not asked again
+
+
+def test_archive_task_keeps_last_and_for_numbers_mean_min_max():
+    from app.influxdb.bucket_admin import archive_task
+    name, flux = archive_task("raw", HistoryBucketConfig(bucket="medium", resolution_seconds=60))
+    assert name == "raw-to-medium" and flux.startswith('import "types"\n\noption task = {name: "raw-to-medium", every: 5m, offset: 1m}')
+    assert flux.count('|> to(bucket: "medium")') == 4
+    assert "src()\n    |> aggregateWindow(every: 1m, fn: last, createEmpty: false)" in flux       # every type
+    for fn in ("mean", "min", "max"):
+        assert (f"numbers()\n    |> aggregateWindow(every: 1m, fn: {fn}, createEmpty: false)\n"
+                f'    |> map(fn: (r) => ({{r with _field: r._field + "_{fn}"}}))') in flux
+        assert f'yield(name: "{fn}")' in flux                    # several results need names
+    # the app recognises its own task again
+    assert history_buckets_text(detect_history_buckets("raw", {"raw": 0, "medium": 0}, [flux])[1]) == "medium, 1m"
+
+
+def test_kept_mean_min_max_win_where_they_exist_and_old_windows_still_show():
+    from datetime import datetime, timezone
+    from app.routers.chart import history_flux_fast, merge_windows
+    start, stop = datetime(2026, 1, 1, tzinfo=timezone.utc), datetime(2026, 1, 2, tzinfo=timezone.utc)
+    plain = history_flux_fast("raw", "m", "value", False, start, stop, 60)
+    assert "value_min" not in plain                              # the main bucket has no such fields
+    rich = history_flux_fast("medium", "m", "value", True, start, stop, 900, rich=True)
+    for field, fn, label in (("value_float_min", "min", "rmin"), ("value_integer_max", "max", "rmax"),
+                             ("value_float_mean", "sum", "rsum"), ("value_mean", "count", "rcount")):
+        assert f'r._field == "{field}"' in rich and f'fn: {fn}) |> toFloat() |> set(key: "agg", value: "{label}")' in rich
+    assert "value_bool_min" not in rich
+    last = history_flux_fast("medium", "m", "value", False, start, stop, 900, "last", rich=True)
+    assert '"rmin"' in last and '"rmax"' in last and '"rsum"' not in last
+
+    rows = [
+        # window 0: from before the tasks kept more than the last value
+        (0, "sum", 20.0), (0, "count", 2.0), (0, "min", 9.0), (0, "max", 11.0),
+        # window 900: the task kept mean / min / max — the real peak of 50 shows
+        (900, "sum", 20.0), (900, "count", 2.0), (900, "min", 9.0), (900, "max", 11.0),
+        (900, "rsum", 24.0), (900, "rcount", 2.0), (900, "rmin", 2.0), (900, "rmax", 50.0),
+    ]
+    assert merge_windows(rows) == [[0, 10.0, 9.0, 11.0], [900, 12.0, 2.0, 50.0]]
+    assert merge_windows([(0, "last", 7.0), (0, "min", 7.0), (0, "max", 7.0), (0, "rmin", 1.0), (0, "rmax", 9.0)]) \
+        == [[0, 7.0, 1.0, 9.0]]

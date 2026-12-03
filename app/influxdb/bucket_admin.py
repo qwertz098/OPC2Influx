@@ -152,20 +152,40 @@ async def detect_history_buckets_of(cfg: InfluxTargetConfig) -> tuple[float, lis
 
 
 def archive_task(main: str, bucket: HistoryBucketConfig) -> tuple[str, str]:
-    """(name, Flux) of the task that fills a history bucket: every run copies the
-    last value of each window (the bucket's resolution) from the main bucket.
+    """(name, Flux) of the task that fills a history bucket. Every run copies,
+    per window (the bucket's resolution), from the main bucket:
+    - the last value of every field, under the field's own name;
+    - for number fields also the window's mean, minimum and maximum as the
+      fields <field>_mean, <field>_min and <field>_max (History reads its line
+      and band from them; true / false and text have no such values).
     It runs every 4 windows, at least every 5 minutes, a little after the full
     time so that late values are included."""
     every = max(300, 4 * bucket.resolution_seconds)
     offset = max(60, min(300, every // 5))
     name = f"{main}-to-{bucket.bucket}"
+    window = f"aggregateWindow(every: {_duration_text(bucket.resolution_seconds)}, fn: {{fn}}, createEmpty: false)"
+    to = f"to(bucket: {json.dumps(bucket.bucket)})"
     flux = (
+        f'import "types"\n\n'
         f'option task = {{name: {json.dumps(name)}, every: {_duration_text(every)}, offset: {_duration_text(offset)}}}\n\n'
-        f'from(bucket: {json.dumps(main)})\n'
-        f'    |> range(start: -task.every)\n'
-        f'    |> aggregateWindow(every: {_duration_text(bucket.resolution_seconds)}, fn: last, createEmpty: false)\n'
-        f'    |> to(bucket: {json.dumps(bucket.bucket)})\n'
+        f'src = () => from(bucket: {json.dumps(main)})\n'
+        f'    |> range(start: -task.every)\n\n'
+        f'numbers = () => src()\n'
+        f'    |> filter(fn: (r) => types.isType(v: r._value, type: "float") or types.isType(v: r._value, type: "int")'
+        f' or types.isType(v: r._value, type: "uint"))\n\n'
+        f'src()\n'
+        f'    |> {window.format(fn="last")}\n'
+        f'    |> {to}\n'
+        f'    |> yield(name: "last")\n'
     )
+    for fn in ("mean", "min", "max"):
+        flux += (
+            f'\nnumbers()\n'
+            f'    |> {window.format(fn=fn)}\n'
+            f'    |> map(fn: (r) => ({{r with _field: r._field + "_{fn}"}}))\n'
+            f'    |> {to}\n'
+            f'    |> yield(name: "{fn}")\n'
+        )
     return name, flux
 
 
