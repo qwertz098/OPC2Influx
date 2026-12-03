@@ -67,8 +67,8 @@
         {% endfor %}
       </select>
     </div>
-    <div class="card-body p-0" style="overflow-y:auto;flex:1">
-      <ul class="node-tree" id="subList" style="padding:4px 0;min-width:max-content">
+    <div class="card-body sub-list-body">
+      <ul class="node-tree sub-list" id="subList">
         {% for sub in subscriptions %}
         {% set stripped = stripped_measurements.get(sub.id, sub.influxdb.measurement) %}
         <li class="node node--variable sub-list-item"
@@ -84,7 +84,7 @@
                    data-name="{{ sub.display_name | e }}"
                    data-label="{{ sub.influxdb.measurement | e }}">
             <span class="node-name" title="{{ sub.influxdb.measurement }}">{{ stripped_measurements.get(sub.id, sub.influxdb.measurement) }}</span>
-            <span class="text-muted text-xs" style="margin-left:auto;padding-left:.5rem">{{ server_names.get(sub.server_id, sub.server_id) }}</span>
+            <span class="sub-server" title="Server">{{ server_names.get(sub.server_id, sub.server_id) }}</span>
             <span class="sub-live" data-sub-id="{{ sub.id }}" title="Current value"></span>
           </div>
         </li>
