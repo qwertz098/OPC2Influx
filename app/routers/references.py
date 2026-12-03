@@ -13,6 +13,7 @@ from app.dependencies import get_state
 from app.references import store
 from app.references.capture import capture, signal_label
 from app.references.export import columns, to_csv
+from app.sqlite.export import FORMATS
 from app.state import RuntimeState
 
 router = APIRouter(prefix="/references")
@@ -147,7 +148,7 @@ async def export_csv(table_id: str, format: str = "standard", tz: str = "UTC",
             zone, zone_name = ZoneInfo(tz), tz
         except Exception:
             pass
-    text = to_csv(table, store.list_entries(table.id), excel_de=format == "excel_de", tz=zone, tz_name=zone_name)
+    text = to_csv(table, store.list_entries(table.id), fmt=format if format in FORMATS else "standard", tz=zone, tz_name=zone_name)
     fname = re.sub(r"[^A-Za-z0-9_.-]+", "_", table.name).strip("_") or "reference"
     return Response(text, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{fname}.csv"'})

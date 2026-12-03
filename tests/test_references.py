@@ -120,3 +120,14 @@ async def test_routes(tmp_config_dir, async_client):
     assert (await async_client.post(f"/references/entries/{eid}/delete")).status_code == 404
     await async_client.post(f"/references/tables/{tid}/delete")
     assert st.config.references.tables == []
+
+
+def test_csv_excel_with_decimal_point():
+    from app.config import ReferenceSignalConfig, ReferenceTableConfig
+    from app.references.store import RefEntry, RefValue
+    table = ReferenceTableConfig(name="T", signals=[ReferenceSignalConfig(subscription_id="s1", unit="bar")])
+    entry = RefEntry(id=1, table_id=table.id, ts=datetime(2026, 11, 15, 21, 47, 53, tzinfo=timezone.utc),
+                     author="KK", comment="", values=[RefValue("s1", "Pressure", "bar", 2.5)])
+    text = to_csv(table, [entry], fmt="excel_dot")
+    assert text.startswith("﻿")                               # opens in Excel as UTF-8
+    assert text.splitlines()[1].endswith(";KK;;2.5;")              # ';' as separator, '.' as decimal sign

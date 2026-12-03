@@ -31,7 +31,7 @@ def _rows(path, spec, labels=None):
         text = "".join(sx.iter_csv(db, spec, labels or {}))
     finally:
         db.close()
-    delim = ";" if spec.fmt == "excel_de" else ","
+    delim = ";" if spec.fmt in sx.EXCEL_FORMATS else ","
     return list(csv.reader(io.StringIO(text.lstrip("﻿")), delimiter=delim))
 
 
@@ -75,6 +75,18 @@ def test_excel_format_uses_semicolon_and_decimal_comma(tmp_path):
     spec = sx.parse_spec(_schema(path), ["PLC_A/temp_value", "PLC_A/name_value"], fmt="excel_de")
     rows = _rows(path, spec)
     assert rows[1][1:] == ["20,0", "batch.0"]  # non-numeric text keeps its dot
+
+
+def test_excel_dot_format_uses_semicolon_and_decimal_point(tmp_path):
+    path = _make_db(tmp_path / "a.db")
+    spec = sx.parse_spec(_schema(path), ["PLC_A/temp_value", "PLC_A/name_value"], fmt="excel_dot")
+    db = sx.connect(path)
+    try:
+        text = "".join(sx.iter_csv(db, spec, {}))
+    finally:
+        db.close()
+    assert text.startswith("﻿")            # BOM: Excel reads it as UTF-8
+    assert _rows(path, spec)[1][1:] == ["20.0", "batch.0"]
 
 
 def test_estimate_counts_rows_and_flags_limits(tmp_path, monkeypatch):

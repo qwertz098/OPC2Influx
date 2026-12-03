@@ -8,7 +8,7 @@ from typing import Iterable
 
 from app.config import ReferenceTableConfig
 from app.references.store import RefEntry
-from app.sqlite.export import _format_value
+from app.sqlite.export import EXCEL_FORMATS, _format_value
 
 
 def columns(table: ReferenceTableConfig, entries: Iterable[RefEntry]) -> list[tuple[str, str, str]]:
@@ -30,11 +30,15 @@ def _header(label: str, unit: str) -> str:
 
 
 def to_csv(table: ReferenceTableConfig, entries: list[RefEntry], excel_de: bool = False,
-           tz: tzinfo = timezone.utc, tz_name: str = "UTC") -> str:
-    """Oldest first. excel_de: ';' as separator and decimal comma."""
+           tz: tzinfo = timezone.utc, tz_name: str = "UTC", fmt: str = "") -> str:
+    """Oldest first. fmt: "standard" (',' and '.'), "excel_de" (';' and decimal comma)
+    or "excel_dot" (';' and decimal point); excel_de=True is the same as fmt="excel_de"."""
+    fmt = fmt or ("excel_de" if excel_de else "standard")
+    excel = fmt in EXCEL_FORMATS          # ';' as separator, BOM
+    excel_de = fmt == "excel_de"          # decimal comma
     cols = columns(table, entries)
     buf = io.StringIO()
-    w = csv.writer(buf, delimiter=";" if excel_de else ",")
+    w = csv.writer(buf, delimiter=";" if excel else ",")
     w.writerow([f"Time ({tz_name})", "Time (UTC)", "Event", "Offset (s)", "Name", "Comment"]
                + [_header(label, unit) for _, label, unit in cols] + ["Quality"])
     for e in sorted(entries, key=lambda e: (e.ts, e.id)):
@@ -48,6 +52,6 @@ def to_csv(table: ReferenceTableConfig, entries: list[RefEntry], excel_de: bool 
             row.append("" if v is None or v.value is None else _format_value(v.value, excel_de))
             if v is not None and v.quality != "ok":
                 issues.append(f"{label}: {v.quality}")
-        row.append("; ".join(issues) if not excel_de else ", ".join(issues))
+        row.append("; ".join(issues) if not excel else ", ".join(issues))
         w.writerow(row)
-    return "﻿" + buf.getvalue() if excel_de else buf.getvalue()
+    return "﻿" + buf.getvalue() if excel else buf.getvalue()
