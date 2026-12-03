@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import logging
 import asyncio
+import csv
+import io
 import math
 import re
 from datetime import datetime, timezone
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.templating import Jinja2Templates
 from influxdb_client.client.influxdb_client_async import InfluxDBClientAsync
 
@@ -23,6 +25,7 @@ from app.config import (
 from app.dependencies import get_state
 from app.influxdb.flux import field_filter, flux_str
 from app.opcua.browser import get_children
+from app.sqlite.export import EXCEL_FORMATS, FORMATS, _format_value
 from app.state import RuntimeState
 
 logger = logging.getLogger(__name__)
@@ -72,9 +75,15 @@ _HISTORY_MAX_POINTS = 5000
 _flux_str = flux_str
 
 
+# What the line of a History chart shows per window (the min/max band stays)
+HISTORY_AGGS = ("mean", "median", "last")
+
+
 def history_flux(bucket: str, measurement: str, field: str, type_suffix: bool,
-                 start: datetime, stop: datetime, every_s: int) -> str:
-    """Flux query: one signal's mean, min and max per every_s window in [start, stop).
+                 start: datetime, stop: datetime, every_s: int, agg: str = "mean") -> str:
+    """Flux query: one signal's mean (or median / last value, see agg), min and
+    max per every_s window in [start, stop). The line's column is called "mean"
+    whichever of the three it holds.
 
     With type_suffix the field was written as e.g. value_float / value_bool, so
     any of the suffixes is accepted. Booleans become 0/1 via toFloat(). All
@@ -91,7 +100,7 @@ def history_flux(bucket: str, measurement: str, field: str, type_suffix: bool,
         f"  |> group()\n"
         f'  |> sort(columns: ["_time"])\n'
         f"union(tables: [\n"
-        f'  data |> aggregateWindow({window}, fn: mean) |> set(key: "agg", value: "mean"),\n'
+        f'  data |> aggregateWindow({window}, fn: {agg}) |> set(key: "agg", value: "mean"),\n'
         f'  data |> aggregateWindow({window}, fn: min) |> set(key: "agg", value: "min"),\n'
         f'  data |> aggregateWindow({window}, fn: max) |> set(key: "agg", value: "max"),\n'
         f"])\n"
@@ -102,38 +111,118 @@ def history_flux(bucket: str, measurement: str, field: str, type_suffix: bool,
     )
 
 
+def history_flux_fast(bucket: str, measurement: str, field: str, type_suffix: bool,
+                      start: datetime, stop: datetime, every_s: int, agg: str = "mean") -> str:
+    """Flux query for number signals: sum, count, min and max per window and series
+    (agg "last": last, min and max). There is none for the median: it needs the
+    raw points, use history_flux().
+
+    The windows are aggregated directly on the stored series (from |> range |>
+    filter |> aggregateWindow), which InfluxDB answers from its storage engine
+    without loading the raw points into memory. history_flux() converts every
+    raw point first (for booleans), which for weeks of data costs gigabytes and
+    minutes. Rows carry _time, _value and agg; series with different tag sets
+    come back separately and are merged by merge_windows().
+    Fails on boolean fields (no sum / min / max for them): use history_flux() then.
+    """
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    window = f'every: {every_s}s, createEmpty: false, timeSrc: "_start"'
+    parts = ",\n".join(
+        f'  src |> aggregateWindow({window}, fn: {fn}) |> toFloat() |> set(key: "agg", value: "{fn}")'
+        for fn in (("last", "min", "max") if agg == "last" else ("sum", "count", "min", "max")))
+    return (
+        f"src = from(bucket: {_flux_str(bucket)})\n"
+        f"  |> range(start: {start.strftime(fmt)}, stop: {stop.strftime(fmt)})\n"
+        f"  |> filter(fn: (r) => r._measurement == {_flux_str(measurement)} and {field_filter(field, type_suffix)})\n"
+        f"union(tables: [\n{parts},\n])\n"
+        f'  |> keep(columns: ["_time", "_value", "agg"])\n'
+    )
+
+
+def merge_windows(rows) -> list[list]:
+    """(time_ms, agg, value) rows of history_flux_fast → [[t_ms, mean, min, max]], by time.
+
+    Several series of one signal (tag sets, type suffixes) are combined per
+    window: sums and counts add up, so the mean is weighted by the number of
+    points, as if all points were in one series. With "last" rows instead of
+    sum and count, the line is the last value (of the last series returned).
+    """
+    acc: dict[int, list] = {}          # t → [sum, count, min, max]
+    for t, agg, value in rows:
+        if value is None:
+            continue
+        a = acc.setdefault(t, [0.0, 0.0, None, None])
+        if agg == "sum":
+            a[0] += value
+        elif agg == "count":
+            a[1] += value
+        elif agg == "last":
+            a[0], a[1] = value, 1.0
+        elif agg == "min":
+            a[2] = value if a[2] is None else min(a[2], value)
+        elif agg == "max":
+            a[3] = value if a[3] is None else max(a[3], value)
+    return [[t, a[0] / a[1], a[2], a[3]] for t, a in sorted(acc.items()) if a[1]]
+
+
+# (target id, measurement, field) of signals the fast query failed for (booleans):
+# they go straight to the query that converts first
+_slow_signals: set[tuple[str, str, str]] = set()
+_HISTORY_PARALLEL = 4          # signals queried at the same time
+
+
 def _influx_targets(state: RuntimeState) -> list:
     return sorted((t for t in state.config.influxdb.targets if t.enabled), key=lambda t: t.priority)
 
 
+_EXPORT_MAX_ROWS = 200_000     # windows per CSV export
+
+
 @router.post("/history/data")
 async def history_data(request: Request, state: RuntimeState = Depends(get_state)):
+    payload, status = await _history_query(state, await request.json())
+    return JSONResponse(payload, status_code=status)
+
+
+async def _history_query(state: RuntimeState, body: dict, export: bool = False) -> tuple[dict, int]:
     """Recorded values of the requested signals between ``from`` and ``to`` (epoch ms).
 
     Body: {"signals": [{server_id, node_id}], "from": ms, "to": ms, "points": n,
-    "target_id": optional InfluxDB target}. Each signal is looked up as a
+    "target_id": optional InfluxDB target, "agg": "mean" (default), "median" or
+    "last": what the line shows per window}. Each signal is looked up as a
     subscription and read from InfluxDB under the measurement/field it is
     written with, reduced to at most ``points`` windows of
     ``[t_ms, mean, min, max]``. Signals without data come back with
     ``"points": []`` and ``"missing": true``.
+
+    For the CSV export (export=True) the body may carry "every" (window length
+    in seconds) instead of "points"; the result has each signal's "label" too.
+    Returns (payload, HTTP status).
     """
-    body = await request.json()
     try:
         start_ms, end_ms = int(body["from"]), int(body["to"])
         max_points = max(10, min(int(body.get("points", 2000)), _HISTORY_MAX_POINTS))
+        every = int(body.get("every") or 0) if export else 0
     except (KeyError, TypeError, ValueError):
-        return JSONResponse({"error": "from/to required"}, status_code=400)
+        return {"error": "from/to required"}, 400
     if end_ms <= start_ms:
-        return JSONResponse({"error": "empty range"}, status_code=400)
+        return {"error": "empty range"}, 400
+    agg = body.get("agg") or "mean"
+    if agg not in HISTORY_AGGS:
+        return {"error": "agg must be mean, median or last"}, 400
 
     targets = _influx_targets(state)
     target = next((t for t in targets if t.id == body.get("target_id")), targets[0] if targets else None)
     if target is None:
-        return JSONResponse({"error": "No InfluxDB target configured"}, status_code=400)
+        return {"error": "No InfluxDB target configured"}, 400
 
     start = datetime.fromtimestamp(start_ms / 1000, timezone.utc)
     stop = datetime.fromtimestamp(end_ms / 1000, timezone.utc)
     every_s = max(1, math.ceil((end_ms - start_ms) / 1000 / max_points))
+    if every > 0:
+        every_s = every
+        if (end_ms - start_ms) / 1000 / every_s > _EXPORT_MAX_ROWS:
+            return {"error": f"More than {_EXPORT_MAX_ROWS} rows: choose a larger interval or a shorter range"}, 400
     strips = {s.id: s.name_strip_prefixes for s in state.config.servers.servers}
     subs = {(s.server_id, s.node_id): s for s in state.config.subscriptions.subscriptions}
 
@@ -142,32 +231,125 @@ async def history_data(request: Request, state: RuntimeState = Depends(get_state
     except UnresolvedEnvVarError:
         token = resolve_env(target.token)
 
-    results = []
-    error = None
-    async with InfluxDBClientAsync(url=target.url, token=token, org=target.org, timeout=30_000) as client:
+    errors: list[str] = []
+    limit = asyncio.Semaphore(_HISTORY_PARALLEL)
+
+    async with InfluxDBClientAsync(url=target.url, token=token, org=target.org,
+                                   timeout=120_000 if export else 30_000) as client:
         query_api = client.query_api()
-        for item in body.get("signals", []):
+
+        async def fast(measurement: str, field: str) -> list[list]:
+            flux = history_flux_fast(target.bucket, measurement, field, target.type_suffix, start, stop, every_s, agg)
+            rows = []
+            for table in await query_api.query(flux, org=target.org):
+                for rec in table.records:
+                    rows.append((int(rec.get_time().timestamp() * 1000), rec.values.get("agg"), rec.get_value()))
+            return merge_windows(rows)
+
+        async def slow(measurement: str, field: str) -> list[list]:
+            flux = history_flux(target.bucket, measurement, field, target.type_suffix, start, stop, every_s, agg)
+            points = []
+            for table in await query_api.query(flux, org=target.org):
+                for rec in table.records:
+                    v = rec.values
+                    if v.get("mean") is not None:
+                        points.append([int(rec.get_time().timestamp() * 1000), v["mean"], v.get("min"), v.get("max")])
+            return points
+
+        async def one(item: dict) -> dict:
             server_id, node_id = item.get("server_id", ""), item.get("node_id", "")
             sub = subs.get((server_id, node_id))
             points: list[list] = []
+            label = (sub.display_name or sub.influxdb.measurement) if sub is not None else node_id
             if sub is not None:
                 measurement = apply_name_strips(sub.influxdb.measurement, strips.get(server_id, []))
-                flux = history_flux(target.bucket, measurement, sub.influxdb.field_name,
-                                    target.type_suffix, start, stop, every_s)
-                try:
-                    for table in await query_api.query(flux, org=target.org):
-                        for rec in table.records:
-                            v = rec.values
-                            if v.get("mean") is not None:
-                                points.append([int(rec.get_time().timestamp() * 1000),
-                                               v["mean"], v.get("min"), v.get("max")])
-                except Exception as exc:
-                    error = str(exc)[:200]
-                    logger.warning("History query failed for %s: %s", measurement, exc)
-            results.append({"server_id": server_id, "node_id": node_id,
-                            "points": points, "missing": not points})
-    return JSONResponse({"bucket_seconds": every_s, "target": target.display_name,
-                         "error": error, "signals": results})
+                field = sub.influxdb.field_name
+                key = (target.id, measurement, field)
+                async with limit:
+                    try:
+                        # The median needs the raw points: no fast query for it
+                        if agg == "median" or key in _slow_signals:
+                            points = await slow(measurement, field)
+                        else:
+                            try:
+                                points = await fast(measurement, field)
+                            except (asyncio.TimeoutError, OSError):
+                                raise                      # InfluxDB not reachable: no second try
+                            except Exception as exc:
+                                # Booleans have no sum / min / max: convert first, then aggregate
+                                logger.info("History: fast query not usable for %s (%s), using the "
+                                            "converting query", measurement, str(exc)[:120])
+                                points = await slow(measurement, field)
+                                _slow_signals.add(key)
+                    except Exception as exc:
+                        errors.append(str(exc)[:200] or type(exc).__name__)
+                        logger.warning("History query failed for %s: %s", measurement, exc)
+            result = {"server_id": server_id, "node_id": node_id, "points": points, "missing": not points}
+            if export:
+                result["label"] = label
+            return result
+
+        # Signals side by side (a few at a time) instead of one after the other
+        results = await asyncio.gather(*(one(item) for item in body.get("signals", [])))
+    return {"bucket_seconds": every_s, "target": target.display_name, "agg": agg,
+            "error": errors[0] if errors else None, "signals": list(results)}, 200
+
+
+def history_csv(signals: list[dict], agg: str, fmt: str, tz, tz_name: str) -> str:
+    """CSV of the signals' lines: one row per time window (its start), one
+    column per signal, empty where a signal has no value in the window.
+    fmt as in the other exports: standard, excel_de or excel_dot."""
+    excel = fmt in EXCEL_FORMATS
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";" if excel else ",")
+    w.writerow([f"Time ({tz_name})", "Time (UTC)"] + [f"{s['label']} ({agg})" for s in signals])
+    columns = [{p[0]: p[1] for p in s["points"]} for s in signals]
+    for t in sorted(set().union(*columns)) if columns else []:
+        ts = datetime.fromtimestamp(t / 1000, timezone.utc)
+        w.writerow([ts.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S"), ts.strftime("%Y-%m-%d %H:%M:%S")]
+                   + [_format_value(c.get(t), fmt == "excel_de") for c in columns])
+    return "\ufeff" + buf.getvalue() if excel else buf.getvalue()
+
+
+@router.post("/history/export.csv")
+async def history_export(request: Request, state: RuntimeState = Depends(get_state)):
+    """The History chart's data as CSV, read from InfluxDB. Body as for
+    /history/data, plus "every" (seconds per row; without it as coarse as the
+    chart), "format" (standard / excel_de / excel_dot) and "tz" (IANA name for
+    the local time column). Errors come back as JSON {"error": …}."""
+    body = await request.json()
+    payload, status = await _history_query(state, body, export=True)
+    if status != 200:
+        return JSONResponse(payload, status_code=status)
+    if payload["error"] and all(s["missing"] for s in payload["signals"]):
+        return JSONResponse({"error": payload["error"]}, status_code=502)
+    if not any(s["points"] for s in payload["signals"]):
+        return JSONResponse({"error": "No data in this range"}, status_code=404)
+    zone, zone_name = timezone.utc, "UTC"
+    tz = str(body.get("tz") or "")
+    if tz and tz != "UTC":
+        try:
+            from zoneinfo import ZoneInfo
+            zone, zone_name = ZoneInfo(tz), tz
+        except Exception:
+            pass
+    fmt = body.get("format") if body.get("format") in FORMATS else "standard"
+    text = history_csv(payload["signals"], payload["agg"], fmt, zone, zone_name)
+    return Response(text, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="history.csv"'})
+
+
+@router.get("/live-values")
+async def live_values(state: RuntimeState = Depends(get_state)):
+    """Latest polled value per subscription id, for the signal lists of Chart and
+    History. Only subscriptions with a current value appear."""
+    engine = state.polling_engine
+    values = {}
+    for sub_id, v in (engine.live_values() if engine else {}).items():
+        if isinstance(v, float) and not math.isfinite(v):
+            continue                              # NaN / infinity are not JSON
+        values[sub_id] = v if isinstance(v, (bool, int, float, str)) else str(v)
+    return JSONResponse({"values": values})
 
 
 @router.get("/nodes/{server_id}", response_class=HTMLResponse)

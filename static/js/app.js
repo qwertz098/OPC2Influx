@@ -408,6 +408,63 @@ function showToast(msg, type) {
 }
 
 
+// Side panels (Chart, History): drag the border between panel and main area to
+// change the panel's width; double-click restores the default. The width is kept
+// per page in this browser.
+function initSideSplits() {
+  document.querySelectorAll('[data-side-split]').forEach(box => {
+    const key = 'sideSplit:' + box.dataset.sideSplit;
+    const MIN = 180;
+    const limit = w => Math.round(Math.max(MIN, Math.min(w, box.clientWidth * 0.7)));
+    const apply = w => box.style.setProperty('--side-w', limit(w) + 'px');
+    const saved = parseInt(localStorage.getItem(key), 10);
+    if (saved) apply(saved);
+
+    const handle = document.createElement('div');
+    handle.className = 'side-split-handle';
+    handle.title = 'Drag to change the width · double-click to reset';
+    box.appendChild(handle);
+    // Charts size themselves on window resize
+    const relayout = () => window.dispatchEvent(new Event('resize'));
+    let frame = 0;
+
+    handle.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add('dragging');
+      document.body.classList.add('side-split-dragging');
+      const left = box.getBoundingClientRect().left;
+      const move = ev => {
+        apply(ev.clientX - left - handle.offsetWidth / 2);
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; relayout(); });
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.classList.remove('dragging');
+        document.body.classList.remove('side-split-dragging');
+        const w = parseInt(box.style.getPropertyValue('--side-w'), 10);
+        if (w) localStorage.setItem(key, w);
+        relayout();
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up, {once: true});
+      handle.addEventListener('pointercancel', up, {once: true});
+    });
+    handle.addEventListener('dblclick', () => {
+      box.style.removeProperty('--side-w');
+      localStorage.removeItem(key);
+      relayout();
+    });
+    // A narrower window must not leave the panel wider than 70 % of it
+    window.addEventListener('resize', () => {
+      const w = parseInt(box.style.getPropertyValue('--side-w'), 10);
+      if (w && w !== limit(w)) apply(w);
+    });
+  });
+}
+initSideSplits();
+
+
 // Server timestamps (<time class="local-time" datetime="…UTC…">) in the viewer's
 // local time, also in fragments htmx loads later (dashboard events, status)
 function localizeTimes(root) {
