@@ -17,3 +17,5 @@ aiofiles>=23.2.1
 aiosqlite>=0.20.0
 markdown>=3.6
 openpyxl>=3.1.0
+# Windows has no time zone database of its own: needed for local times in exports
+tzdata>=2024.1; sys_platform == "win32"

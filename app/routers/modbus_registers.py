@@ -91,7 +91,7 @@ def _upsert(state: RuntimeState, srv: ServerConfig, data: dict, reg_id: str = ""
     for other in regs:
         if other.id != reg_id and other.node_id == node_id:
             raise ValueError(f"{node_id} is already configured as “{other.display_name}”")
-    interval = int(data.get("interval_ms") or srv.polling_defaults.interval_ms)
+    interval = max(50, int(data.get("interval_ms") or srv.polling_defaults.interval_ms))
     measurement = str(data.get("measurement") or "").strip() or name
     sub = next((r for r in regs if r.id == reg_id), None) if reg_id else None
     if sub is None:

@@ -187,7 +187,10 @@ class InfluxTargetWriter:
                         await self._write_batch(self._pending)
                     except Exception as exc:
                         if self._retryable(exc):
-                            retry_delay = min(retry_delay * 2, 30.0)
+                            # Quick retries until the target counts as down (failover
+                            # takes over after FAILURE_THRESHOLD failures), then back off
+                            if not self.status.connected:
+                                retry_delay = min(retry_delay * 2, 30.0)
                             continue
                         logger.error("InfluxDB rejected a batch for %s, %d point(s) dropped: %s",
                                      self.cfg.id, len(self._pending), exc)

@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import struct
+import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -80,14 +83,19 @@ def to_words(p: OutputPointConfig, value: Any, order: str) -> Optional[list]:
         return None
     if AREAS[p.area][1]:
         return [bool(value)]
-    v = float(value) * p.scale if not isinstance(value, bool) else (1.0 if value else 0.0) * p.scale
-    if p.data_type in INT_RANGES:
-        lo, hi = INT_RANGES[p.data_type]
-        v = int(max(lo, min(hi, round(v))))
-    elif p.data_type == "bool":
-        v = 1 if v else 0
-        return [v]
-    return encode(v, p.data_type, p.order or order)
+    try:
+        v = float(value) * p.scale if not isinstance(value, bool) else (1.0 if value else 0.0) * p.scale
+        if not math.isfinite(v):
+            return None                  # NaN / infinity have no register value
+        if p.data_type in INT_RANGES:
+            lo, hi = INT_RANGES[p.data_type]
+            v = int(max(lo, min(hi, round(v))))
+        elif p.data_type == "bool":
+            v = 1 if v else 0
+            return [v]
+        return encode(v, p.data_type, p.order or order)
+    except (TypeError, ValueError, OverflowError, struct.error):
+        return None                      # e.g. too large for float32: one bad value must not stop the others
 
 
 def from_words(p: OutputPointConfig, words: list, order: str) -> Any:
@@ -100,6 +108,9 @@ def from_words(p: OutputPointConfig, words: list, order: str) -> Any:
     return round(v, 9) if isinstance(v, float) else v
 
 
+RETRY_START_SECONDS = 10
+
+
 class ModbusOutputService:
     def __init__(self, state: "RuntimeState") -> None:
         self._state = state
@@ -108,6 +119,8 @@ class ModbusOutputService:
         self.bank.on_write = self._on_write
         self.server: Optional[ModbusTcpServer] = None
         self._key: Optional[tuple] = None
+        self._sync_lock = asyncio.Lock()   # sync() is called by the run loop and by the settings routes
+        self._failed_at = 0.0              # monotonic time of the last failed start
         self.error = ""
         self.received: dict[str, tuple[Any, datetime]] = {}     # point id → (value, when)
         self.values: dict[str, Any] = {}                         # point id → value shown
@@ -142,23 +155,28 @@ class ModbusOutputService:
 
     async def sync(self) -> None:
         """Start, stop or move the server to match the settings."""
-        ms = self.cfg.modbus_server
-        key = (ms.enabled, ms.host, ms.port)
-        if key == self._key:
-            return
-        await self.stop()
-        self._key = key
-        self.error = ""
-        if not ms.enabled:
-            return
-        server = ModbusTcpServer({1: self.bank}, host=ms.host, port=ms.port, any_unit=True)
-        try:
-            await server.start()
-            self.server = server
-            logger.info("Modbus server listening on %s:%s", ms.host, server.port)
-        except OSError as exc:
-            self.error = f"port {ms.port}: {exc.strerror or exc}"
-            logger.error("Modbus server could not start on %s:%s: %s", ms.host, ms.port, exc)
+        async with self._sync_lock:
+            ms = self.cfg.modbus_server
+            key = (ms.enabled, ms.host, ms.port)
+            # A start that failed (port still held by the previous instance) is tried again
+            retry = (ms.enabled and self.server is None and bool(self.error)
+                     and time.monotonic() - self._failed_at >= RETRY_START_SECONDS)
+            if key == self._key and not retry:
+                return
+            await self.stop()
+            self._key = key
+            self.error = ""
+            if not ms.enabled:
+                return
+            server = ModbusTcpServer({1: self.bank}, host=ms.host, port=ms.port, any_unit=True)
+            try:
+                await server.start()
+                self.server = server
+                logger.info("Modbus server listening on %s:%s", ms.host, server.port)
+            except (OSError, OverflowError) as exc:
+                self._failed_at = time.monotonic()
+                self.error = f"port {ms.port}: {getattr(exc, 'strerror', None) or exc}"
+                logger.error("Modbus server could not start on %s:%s: %s", ms.host, ms.port, exc)
 
     # ------------------------------------------------------------------
     def _points(self) -> list[OutputPointConfig]:

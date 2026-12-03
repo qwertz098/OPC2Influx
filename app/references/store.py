@@ -106,6 +106,19 @@ def add_entry(table_id: str, values: list[RefValue], author: str = "", comment: 
         return int(cur.lastrowid)
 
 
+def add_entries(table_id: str, rows: list[tuple[datetime, list[RefValue], Optional[float]]],
+                event: Optional[int] = None) -> None:
+    """Several rows (ts, values, offset_s) of one event in a single transaction."""
+    if not rows:
+        return
+    params = [(table_id, ts.astimezone(timezone.utc).isoformat(), "", "",
+               json.dumps([v.__dict__ for v in values]), event, offset_s)
+              for ts, values, offset_s in rows]
+    with _lock, _connect() as db:
+        db.executemany("INSERT INTO ref_entries (table_id, ts, author, comment, vals, event, offset_s) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)", params)
+
+
 def next_event(table_id: str) -> int:
     with _lock, _connect() as db:
         return int(db.execute("SELECT COALESCE(MAX(event), 0) + 1 FROM ref_entries WHERE table_id = ?",

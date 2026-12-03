@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 import struct
 from typing import Callable, Optional
 
@@ -78,10 +79,18 @@ class ModbusTcpServer:
 
     async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         self._writers.add(writer)
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            try:      # a client that lost power is noticed and its connection released
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            except OSError:
+                pass
         try:
             while True:
                 head = await reader.readexactly(7)
                 tid, proto, length, unit = struct.unpack(">HHHB", head)
+                if proto != 0 or not 2 <= length <= 254:
+                    break                      # not Modbus TCP: close instead of reading garbage
                 pdu = await reader.readexactly(length - 1)
                 self.requests += 1
                 answer = self.handle(unit, pdu)
@@ -91,6 +100,8 @@ class ModbusTcpServer:
                 await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
+        except Exception as exc:
+            logger.debug("Modbus server: connection closed after error: %s", exc)
         finally:
             self._writers.discard(writer)
             writer.close()

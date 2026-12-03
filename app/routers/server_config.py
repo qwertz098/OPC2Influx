@@ -21,7 +21,11 @@ def _modbus_settings(form, old: ModbusServerSettings | None = None) -> tuple[str
     from app.modbus.client import parse_endpoint
     text = (form.get("mb_host") or "").strip()
     port = _int(form, "mb_port", 502, 1, 65535)
-    host, typed_port = parse_endpoint(text)
+    try:
+        host, typed_port = parse_endpoint(text)
+    except ValueError:                        # "host:abc": keep the text, use the port field
+        host, typed_port = text.split("://", 1)[-1].split(":", 1)[0], 502
+    typed_port = max(1, min(65535, typed_port))
     if typed_port != 502 or text.rstrip("/").endswith(":502"):   # "host:port" typed in the host field
         port = typed_port
     if ":" in host:

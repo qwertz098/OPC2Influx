@@ -153,8 +153,11 @@ async def update_subscription(sub_id: str, request: Request, state: RuntimeState
             sub.display_name = form.get("display_name", sub.display_name)
             sub.influxdb.measurement = form.get("measurement", sub.influxdb.measurement)
             sub.influxdb.field_name = form.get("field_name", sub.influxdb.field_name)
-            sub.polling.interval_ms = int(form.get("interval_ms", sub.polling.interval_ms))
-            sub.polling.write_mode = form.get("write_mode", sub.polling.write_mode)
+            # at least 50 ms: 0 would poll in a busy loop
+            sub.polling.interval_ms = max(50, int(form.get("interval_ms", sub.polling.interval_ms)))
+            write_mode = form.get("write_mode", sub.polling.write_mode)
+            if write_mode in ("always", "on_change", "on_change_absolute", "on_change_relative"):      # assignment is not validated by pydantic
+                sub.polling.write_mode = write_mode
             sub.polling.threshold = float(form.get("threshold", sub.polling.threshold))
             sub.polling.heartbeat_interval_seconds = int(
                 form.get("heartbeat_interval_seconds", sub.polling.heartbeat_interval_seconds)

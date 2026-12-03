@@ -29,7 +29,7 @@ TICK = 0.5
 
 
 class WriteResult:
-    __slots__ = ("value", "words", "status", "at", "error", "sent_at")
+    __slots__ = ("value", "words", "status", "at", "error", "sent_at", "where")
 
     def __init__(self) -> None:
         self.value: Any = None
@@ -38,6 +38,11 @@ class WriteResult:
         self.at: Optional[datetime] = None     # last successful write
         self.error = ""
         self.sent_at = 0.0                     # monotonic time of the last write
+        self.where: Optional[tuple] = None     # device / address the cached words were written to
+
+    def forget(self) -> None:
+        """Nothing counts as written any more: the next tick writes value and status again."""
+        self.words, self.status = None, None
 
 
 def _as_point(t: ModbusWriteConfig) -> OutputPointConfig:
@@ -101,14 +106,20 @@ class ModbusWriteService:
                 continue
             if not mgr.is_connected(srv.id):
                 res.error = "device not connected" if srv.enabled else "device is disabled on the Servers page"
+                res.forget()      # the device may have restarted: write again once it is back
                 continue
-            value, valid = self._source(t, now)
-            point = _as_point(t)
-            point.order = t.order or srv.modbus.order
-            words = to_words(point, value, point.order) if valid else None
             unit = srv.modbus.unit_id if t.unit_id is None else t.unit_id
             due = self.cfg.resend_seconds > 0 and mono - res.sent_at >= self.cfg.resend_seconds
             try:
+                value, valid = self._source(t, now)
+                point = _as_point(t)
+                point.order = t.order or srv.modbus.order
+                words = to_words(point, value, point.order) if valid else None
+                valid = valid and words is not None     # NaN or text: not a valid value for the device
+                where = (srv.id, unit, t.area, t.address, t.status_address, point.data_type, point.order, t.scale)
+                if where != res.where:                  # target edited: the cache belongs to the old address
+                    res.forget()
+                    res.where = where
                 if words is not None and (words != res.words or due):
                     await mgr.write(srv.id, unit, t.area, t.address, words)
                     res.value, res.words, res.at, res.sent_at = value, words, now, mono
@@ -121,6 +132,9 @@ class ModbusWriteService:
             except ModbusError as exc:
                 res.error = str(exc)
             except ConnectionError as exc:
+                res.error = f"write failed: {exc}"
+            except Exception as exc:
+                # One bad target must not keep the ones after it from being written
                 res.error = f"write failed: {exc}"
         for gone in set(self.results) - ids:
             del self.results[gone]

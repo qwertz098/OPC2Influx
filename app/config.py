@@ -606,7 +606,7 @@ class OutputPointConfig(BaseModel):
 class ModbusServerOutputConfig(BaseModel):
     enabled: bool = False
     host: str = "0.0.0.0"
-    port: int = 5020
+    port: int = Field(default=5020, ge=0, le=65535)   # 0: any free port
     order: Literal["ABCD", "CDAB", "BADC", "DCBA"] = "ABCD"
     writable: bool = True            # clients may write the "received" registers
     update_ms: int = 1000
