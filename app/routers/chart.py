@@ -113,7 +113,8 @@ def history_flux(bucket: str, measurement: str, field: str, type_suffix: bool,
 
 
 def history_flux_fast(bucket: str, measurement: str, field: str, type_suffix: bool,
-                      start: datetime, stop: datetime, every_s: int, agg: str = "mean") -> str:
+                      start: datetime, stop: datetime, every_s: int, agg: str = "mean",
+                      rich: bool = False) -> str:
     """Flux query for number signals: sum, count, min and max per window and series
     (agg "last": last, min and max). There is none for the median: it needs the
     raw points, use history_flux().
@@ -125,6 +126,11 @@ def history_flux_fast(bucket: str, measurement: str, field: str, type_suffix: bo
     minutes. Rows carry _time, _value and agg; series with different tag sets
     come back separately and are merged by merge_windows().
     Fails on boolean fields (no sum / min / max for them): use history_flux() then.
+
+    rich: the bucket is a downsampled copy whose task may also keep each window's
+    mean, minimum and maximum as fields <field>_mean / _min / _max. They are
+    read along as rsum / rcount (of the means), rmin and rmax; merge_windows()
+    prefers them wherever they exist.
     """
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     window = f'every: {every_s}s, createEmpty: false, timeSrc: "_start"'
@@ -135,6 +141,18 @@ def history_flux_fast(bucket: str, measurement: str, field: str, type_suffix: bo
     parts = ",\n".join(
         f'  src() |> aggregateWindow({window}, fn: {fn}) |> toFloat() |> set(key: "agg", value: "{fn}")'
         for fn in (("last", "min", "max") if agg == "last" else ("sum", "count", "min", "max")))
+    if rich:
+        numbers = [field] + ([f"{field}_float", f"{field}_integer"] if type_suffix else [])
+        kept = [("_min", "min", "rmin"), ("_max", "max", "rmax")]
+        if agg != "last":
+            kept += [("_mean", "sum", "rsum"), ("_mean", "count", "rcount")]
+        for suffix, fn, label in kept:
+            which = " or ".join(f"r._field == {_flux_str(n + suffix)}" for n in numbers)
+            parts += (
+                f',\n  from(bucket: {_flux_str(bucket)})'
+                f' |> range(start: {start.strftime(fmt)}, stop: {stop.strftime(fmt)})'
+                f' |> filter(fn: (r) => r._measurement == {_flux_str(measurement)} and ({which}))'
+                f' |> aggregateWindow({window}, fn: {fn}) |> toFloat() |> set(key: "agg", value: "{label}")')
     return (
         # A function, called once per aggregate: every aggregate then has its own
         # read. With one shared read the windows are not aggregated in the storage
@@ -155,12 +173,18 @@ def merge_windows(rows) -> list[list]:
     window: sums and counts add up, so the mean is weighted by the number of
     points, as if all points were in one series. With "last" rows instead of
     sum and count, the line is the last value (of the last series returned).
+
+    Rows rsum / rcount / rmin / rmax come from the fields a downsampling task
+    kept (each window's mean, minimum, maximum). Where a window has them they
+    win: the band is the real minimum and maximum, the mean the mean of the
+    kept means. Windows without them (older data) use the plain values, so a
+    range across the change has no gap.
     """
-    acc: dict[int, list] = {}          # t → [sum, count, min, max]
+    acc: dict[int, list] = {}          # t → [sum, count, min, max, rsum, rcount, rmin, rmax]
     for t, agg, value in rows:
         if value is None:
             continue
-        a = acc.setdefault(t, [0.0, 0.0, None, None])
+        a = acc.setdefault(t, [0.0, 0.0, None, None, 0.0, 0.0, None, None])
         if agg == "sum":
             a[0] += value
         elif agg == "count":
@@ -171,7 +195,21 @@ def merge_windows(rows) -> list[list]:
             a[2] = value if a[2] is None else min(a[2], value)
         elif agg == "max":
             a[3] = value if a[3] is None else max(a[3], value)
-    return [[t, a[0] / a[1], a[2], a[3]] for t, a in sorted(acc.items()) if a[1]]
+        elif agg == "rsum":
+            a[4] += value
+        elif agg == "rcount":
+            a[5] += value
+        elif agg == "rmin":
+            a[6] = value if a[6] is None else min(a[6], value)
+        elif agg == "rmax":
+            a[7] = value if a[7] is None else max(a[7], value)
+    out = []
+    for t, a in sorted(acc.items()):
+        if not (a[1] or a[5]):
+            continue
+        line = a[4] / a[5] if a[5] else a[0] / a[1]
+        out.append([t, line, a[2] if a[6] is None else a[6], a[3] if a[7] is None else a[7]])
+    return out
 
 
 # (target id, measurement, field) of signals the fast query failed for (booleans):
@@ -329,7 +367,8 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
                 bucket, bucket_res, every_s = target.bucket, 0, wanted_every_s
 
         async def fast(measurement: str, field: str) -> list[list]:
-            flux = history_flux_fast(bucket, measurement, field, target.type_suffix, start, stop, every_s, agg)
+            flux = history_flux_fast(bucket, measurement, field, target.type_suffix, start, stop, every_s, agg,
+                                     rich=bucket_res > 0)
             rows = []
             for table in await query_api.query(flux, org=target.org):
                 for rec in table.records:
