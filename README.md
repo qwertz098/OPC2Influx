@@ -5,15 +5,15 @@ Browse OPC UA node trees or list Modbus registers, subscribe to signals, and rec
 
 ## Concept
 
-```
+```text
  Sources                 This App                  Storage
  ┌────────────────┐      ┌──────────────────┐      ┌───────────────────┐
- │ OPC UA servers │─────▶│ Subscriptions    │─────▶│ InfluxDB          │
+ │ OPC UA servers │─────>│ Subscriptions    │─────>│ InfluxDB          │
  │ (PLC / DCS)    │      │ + Polling        │      │ SQLite (backup)   │
  │                │      │                  │      └───────────────────┘
  │ Modbus TCP     │      │ Alarm rules      │       Notifications / Outputs
  │ devices        │      │ Reports          │      ┌───────────────────┐
- └────────────────┘      │ Reference tables │─────▶│ E-mail (SMTP)     │
+ └────────────────┘      │ Reference tables │─────>│ E-mail (SMTP)     │
                          │ Outputs          │      │ Modbus TCP server │
                          └──────────────────┘      │ Modbus writes     │
                                   │                └───────────────────┘
@@ -271,9 +271,46 @@ The **References** tab keeps characteristic values for later comparison, e.g. at
 
 ---
 
+## Outputs
+
+The **Outputs** tab passes values on to other systems. Each function is a tile that is added with its button and switched on and off on its own; removing a tile switches the function off and keeps its settings. The settings are in `outputs.yaml` (part of the configuration backup).
+
+### Modbus TCP server
+
+The app itself answers as a Modbus TCP server, so a PLC or SCADA system can read values, alarms and status bits from it.
+
+- **Port** `5020` by default (in Docker the port is published by `docker-compose.yml`), **Order** of 32/64-bit values for the whole map; a register can override it. The server answers every unit id.
+- The **register map** lists what is where. Addresses are 0-based protocol addresses.
+
+| Kind | What it holds | Where |
+|---|---|---|
+| **Value** | the latest value of a subscription, `register = value × scale` | holding or input registers; coils or discrete inputs for on/off values |
+| **Alarm** | 1 while the condition of an alarm rule holds (after its delay) | coil or discrete input |
+| **Write** | a register that clients write into; optionally recorded to InfluxDB (measurement = its name), `value = register / scale` | holding register or coil |
+
+- **+ Signals** adds many subscriptions at once at the next free addresses, optionally each with a status bit. **+ Alarms** adds every alarm rule that is not in the map yet.
+- **Status bit** (a discrete input, optional per value): 1 while the value is valid — the subscription is on, its server connected and a value was read. Without a valid value the register keeps its last value and the status bit is 0, so read the two together.
+- A value that does not fit the register type (NaN, or 40000 into an `int16`) counts as not valid; it is not clipped.
+- **Writable**: clients may write the registers of kind *Write*. Every other write is refused, all of them when the server is not writable.
+- Two entries must not use the same register; the page marks the one that overlaps.
+- **Export CSV** downloads the register map for whoever programs the reading side.
+
+### Write to Modbus devices
+
+Values and alarm states are written to external Modbus devices. The device is a Modbus server of the **Servers** page, whose connection is used, so add it there first.
+
+- Each entry names a source (a subscription or an alarm rule) and a target: holding register or coil, 0-based address, type, order and scale (`register = value × scale`), optionally a unit id other than the device's.
+- A value is written when it changes and again after the **Resend unchanged** time (60 s by default; it can be switched off, then only on change), so a device that was restarted gets every value back. After a reconnect and after a target was edited, the value is written again as well.
+- **Status coil** (optional): a coil on the device that is 1 while the value is valid. Without a valid value nothing is written to the register and the status coil is set to 0.
+- The master switch of the tile stops all writing. The page shows per entry what was written last and when, or why not.
+
+> Writing changes values in another device. Check the target addresses against the device documentation before switching it on.
+
+---
+
 ## Servers
 
-Configure OPC UA server connections:
+Configure the servers the app reads from — OPC UA servers and Modbus TCP devices (see [Modbus TCP](#modbus-tcp)). For OPC UA:
 
 - **Display Name** — friendly name shown in the UI
 - **Endpoint URL** — the OPC UA endpoint (e.g. `opc.tcp://192.168.1.10:4840`)
@@ -306,6 +343,45 @@ The **Log booleans as integer 0/1** option is available per server in the server
 - You want to apply arithmetic Flux functions (`mean()`, `sum()`) on boolean signals.
 
 > **Schema conflict warning:** InfluxDB locks the field type on the first write. Switching a field between boolean and integer (or any other type combination) causes a `422 Unprocessable Entity` error for that field. The remaining unaffected fields in the same batch **are still written** (InfluxDB partial write). To recover: delete the conflicting field in InfluxDB (Data Explorer → Delete Data) and let the app re-create it with the new type.
+
+---
+
+## Modbus TCP
+
+Besides OPC UA, the app reads Modbus TCP devices. A device is added on the **Servers** tab with **Protocol: Modbus TCP**; its registers then behave like any other subscription — they are recorded to InfluxDB and SQLite and can be used in charts, alarm rules, reports, reference tables and outputs.
+
+### Device settings
+
+- **Host / IP** and **Port** — address of the device (port `502` by default; `host:port` in the host field works too)
+- **Unit ID** — default unit / slave id of the registers (a register can use another one)
+- **Timeout** — per request
+- **Byte / word order** — default order of 32/64-bit values: `ABCD` (big-endian), `CDAB` (word swap), `BADC` (byte swap) or `DCBA` (little-endian)
+- **Max. registers / read** (125 by protocol; some devices accept fewer) and **Max. gap** — registers that lie close together are read in one request, reading up to this many unused registers along
+
+### Registers
+
+Each register has:
+
+- **Name**, and optionally a **Measurement** (the name is used otherwise)
+- **Area** — holding register, input register, coil or discrete input
+- **Address** — the 0-based protocol address (register `40001` in Modicon numbering is holding register `0`)
+- **Type** — `int16`, `uint16`, `int32`, `uint32`, `float32`, `int64`, `uint64`, `float64` or `bool`
+- **Bit** (0–15) — a single bit of a register as an on/off value, e.g. from a status word; several bits of one register can be added in one step
+- **Order** — only if it differs from the device's default
+- **Scale** and **Offset** — `value = raw × scale + offset`
+- **Unit ID** and **Interval** — only if they differ from the device's defaults
+
+The form reads the register as it is being set up and shows the result, so type, order and scaling can be checked against a known value before saving. The list shows the latest value of every register and the device's error text if one cannot be read (e.g. *illegal data address*). A register that cannot be read has no value: it is not recorded, and alarms and outputs treat it as not valid.
+
+### Many registers at once
+
+- **Paste list** takes a register table copied from a spreadsheet, a manual or an AI answer: a Markdown table, tab / semicolon / comma separated text with a header line, or JSON. Column names are matched loosely in English and German (e.g. *Adresse*, *Datentyp*, *Faktor*), and Modicon numbers (`40001`), hex addresses and scales like `1/10` are understood. A preview shows every row and what is wrong with it before anything is added.
+- The dialog offers a ready-made prompt: give it to an AI together with the device's Modbus documentation, and paste the table it returns.
+- **Export CSV** / **Import CSV** save and load the register list; on import, a row whose name already exists updates that register.
+
+### Trying it out
+
+`python demo_modbus.py` starts a small Modbus TCP device with changing values on port `5020`; `python demo_modbus.py 5021` uses another port, e.g. when the app's own Modbus server (Outputs) already listens on `5020`.
 
 ---
 
