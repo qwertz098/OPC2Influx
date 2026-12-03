@@ -227,3 +227,26 @@ async def test_history_export_reads_influx_and_checks_the_row_count(async_client
     assert too_many.status_code == 400 and "rows" in too_many.json()["error"]
     page = await async_client.get("/chart/history")
     assert "openHistoryExport()" in page.text
+
+
+@pytest.mark.asyncio
+async def test_chart_browse_tree_leaves_modbus_servers_out(async_client):
+    """A Modbus server has nothing to browse: its registers are in the subscription list."""
+    import app.main as main_mod
+    from app.config import ServerConfig
+
+    servers = main_mod.app.state.runtime.config.servers
+    old = servers.servers
+    try:
+        servers.servers = [
+            ServerConfig(id="ua", display_name="UaPlc", endpoint_url="opc.tcp://127.0.0.1:4840"),
+            ServerConfig(id="mb", display_name="MbPlc", protocol="modbus", endpoint_url="modbus-tcp://127.0.0.1:502"),
+        ]
+        both = (await async_client.get("/chart")).text
+        servers.servers = servers.servers[1:]
+        only_modbus = (await async_client.get("/chart")).text
+    finally:
+        servers.servers = old
+    assert 'id="chart-srv-ua"' in both and 'id="chart-srv-mb"' not in both
+    assert "Modbus registers are in the list above." in both
+    assert "Browse Servers" not in only_modbus
