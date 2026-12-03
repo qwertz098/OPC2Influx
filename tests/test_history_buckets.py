@@ -82,10 +82,12 @@ async def test_target_form_saves_history_buckets_and_rejects_bad_lines(async_cli
     assert bad.status_code == 400 and target.display_name == "Main"      # nothing changed
 
     async def fake_detect(cfg):
-        return 30.0, [HistoryBucketConfig(bucket="medium", resolution_seconds=60, retention_days=365)]
+        return 30.0, [HistoryBucketConfig(bucket="medium", resolution_seconds=60, retention_days=365)], \
+            {"bucket": "raw", "tasks": 2, "task_sources": ["raw"]}
     monkeypatch.setattr(router_mod, "detect_history_buckets_of", fake_detect)
     found = await async_client.get("/config/influxdb/hb1/history-buckets/detect")
-    assert found.json() == {"raw_days": 30.0, "text": "medium, 1m, 365d", "count": 1}
+    assert found.json() == {"raw_days": 30.0, "text": "medium, 1m, 365d", "count": 1,
+                            "seen": {"bucket": "raw", "tasks": 2, "task_sources": ["raw"]}}
 
     async def no_access(cfg):
         raise ValueError("InfluxDB rejected the request (401 Unauthorized): unauthorized access")
