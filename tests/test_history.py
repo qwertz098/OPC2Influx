@@ -121,3 +121,103 @@ async def test_history_falls_back_for_signals_the_fast_query_cannot_do(async_cli
     assert first["error"] is None and first["signals"][0]["points"] == [[int(when.timestamp() * 1000), 0.5, 0.0, 1.0]]
     await async_client.post("/chart/history/data", json=body)
     assert queries == ["fast", "slow", "slow"]
+
+
+@pytest.mark.asyncio
+async def test_live_values_lists_current_values_without_nan(async_client):
+    import app.main as main_mod
+
+    class _Engine:
+        def live_values(self):
+            return {"a": 1.5, "b": True, "c": float("nan"), "d": "run"}
+
+    runtime = main_mod.app.state.runtime
+    old, runtime.polling_engine = runtime.polling_engine, _Engine()
+    try:
+        resp = await async_client.get("/chart/live-values")
+    finally:
+        runtime.polling_engine = old
+    assert resp.status_code == 200
+    assert resp.json() == {"values": {"a": 1.5, "b": True, "d": "run"}}
+    page = await async_client.get("/chart/history")
+    assert 'data-s="31536000"' in page.text and "data-side-split" in page.text
+
+
+def test_line_can_be_median_or_last():
+    from app.routers.chart import history_flux_fast, merge_windows
+    window = 'aggregateWindow(every: 60s, createEmpty: false, timeSrc: "_start", fn: '
+    slow = history_flux("b", "m", "value", False, START, STOP, 60, "median")
+    assert window + "median)" in slow and window + "mean)" not in slow
+    assert window + "min)" in slow and window + "max)" in slow            # the band stays
+    fast = history_flux_fast("b", "m", "value", False, START, STOP, 60, "last")
+    assert "fn: last)" in fast and "fn: sum)" not in fast and "fn: count)" not in fast
+    assert fast.count("every: 60s") == 3
+    rows = [(0, "last", 7.0), (0, "min", 1.0), (0, "max", 9.0), (60, "min", 2.0)]
+    assert merge_windows(rows) == [[0, 7.0, 1.0, 9.0]]
+
+
+@pytest.mark.asyncio
+async def test_history_rejects_unknown_aggregation(async_client):
+    resp = await async_client.post("/chart/history/data", json={"signals": [], "from": 1, "to": 2, "agg": "sum"})
+    assert resp.status_code == 400 and "agg" in resp.json()["error"]
+    page = await async_client.get("/chart/history")
+    assert 'id="aggSel"' in page.text and "true counts as 1" in page.text
+
+
+def test_history_csv_has_one_row_per_window_and_a_column_per_signal():
+    from zoneinfo import ZoneInfo
+    from app.routers.chart import history_csv
+    t0 = int(datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    signals = [{"label": "Speed", "points": [[t0, 1.5, 1.0, 2.0], [t0 + 60000, 2.25, 2.0, 3.0]]},
+               {"label": "Run", "points": [[t0 + 60000, 1.0, 1.0, 1.0]]}]
+    text = history_csv(signals, "last", "standard", timezone.utc, "UTC")
+    assert text.splitlines() == ["Time (UTC),Time (UTC),Speed (last),Run (last)",
+                                 "2026-01-01 12:00:00,2026-01-01 12:00:00,1.5,",
+                                 "2026-01-01 12:01:00,2026-01-01 12:01:00,2.25,1.0"]
+    de = history_csv(signals, "mean", "excel_de", ZoneInfo("Europe/Berlin"), "Europe/Berlin")
+    assert de.startswith("﻿Time (Europe/Berlin);Time (UTC);Speed (mean);Run (mean)")
+    assert "2026-01-01 13:01:00;2026-01-01 12:01:00;2,25;1,0" in de
+    assert "2,25" not in history_csv(signals, "mean", "excel_dot", timezone.utc, "UTC")
+
+
+@pytest.mark.asyncio
+async def test_history_export_reads_influx_and_checks_the_row_count(async_client, monkeypatch):
+    from types import SimpleNamespace
+    import app.routers.chart as chart
+    from app.config import InfluxTargetConfig, SubscriptionConfig
+    from app.main import app
+
+    state = app.state.runtime
+    state.config.influxdb.targets.append(InfluxTargetConfig(id="tx", url="http://x", token="t", bucket="b"))
+    state.config.subscriptions.subscriptions.append(
+        SubscriptionConfig(server_id="sx", node_id="nx", display_name="Speed"))
+    when = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    seen = []
+
+    class FakeQuery:
+        async def query(self, flux, org=None):
+            seen.append(flux)
+            recs = [SimpleNamespace(values={"agg": a}, get_time=lambda: when, get_value=lambda v=v: v)
+                    for a, v in (("last", 7.0), ("min", 1.0), ("max", 9.0))]
+            return [SimpleNamespace(records=recs)]
+
+    class FakeClient:
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def query_api(self): return FakeQuery()
+
+    monkeypatch.setattr(chart, "InfluxDBClientAsync", FakeClient)
+    monkeypatch.setattr(chart, "_slow_signals", set())
+    body = {"signals": [{"server_id": "sx", "node_id": "nx"}], "from": 0, "to": 3_600_000,
+            "target_id": "tx", "agg": "last", "every": 300, "format": "excel_dot"}
+    resp = await async_client.post("/chart/history/export.csv", json=body)
+    assert resp.status_code == 200 and "attachment" in resp.headers["content-disposition"]
+    assert "every: 300s" in seen[0]
+    assert resp.text.splitlines() == ["﻿Time (UTC);Time (UTC);Speed (last)",
+                                      "2026-01-01 00:00:00;2026-01-01 00:00:00;7.0"]
+    too_many = await async_client.post("/chart/history/export.csv",
+                                       json={**body, "to": 400 * 86_400_000, "every": 1})
+    assert too_many.status_code == 400 and "rows" in too_many.json()["error"]
+    page = await async_client.get("/chart/history")
+    assert "openHistoryExport()" in page.text

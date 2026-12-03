@@ -48,7 +48,7 @@
 </div>
 
 <!-- Split layout: tree left, chart right -->
-<div style="display:grid;grid-template-columns:300px 1fr;gap:1rem;align-items:start">
+<div class="side-split" data-side-split="chart">
 
   <!-- Left column: subscriptions tile (if any) + OPC UA browser tree -->
   <div style="display:flex;flex-direction:column;gap:1rem;min-width:0">
@@ -84,6 +84,7 @@
                    data-label="{{ sub.influxdb.measurement | e }}">
             <span class="node-name" title="{{ sub.influxdb.measurement }}">{{ stripped_measurements.get(sub.id, sub.influxdb.measurement) }}</span>
             <span class="text-muted text-xs" style="margin-left:auto;padding-left:.5rem">{{ server_names.get(sub.server_id, sub.server_id) }}</span>
+            <span class="sub-live" data-sub-id="{{ sub.id }}" title="Current value"></span>
           </div>
         </li>
         {% endfor %}

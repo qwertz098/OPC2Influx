@@ -43,6 +43,40 @@ function fmtVal(v) {
 }
 
 // Subscriptions tile: text + server filter
+// Current values next to the signals of the subscription list, refreshed every
+// few seconds while the page is visible. Signals without a value (subscription
+// off, server not connected, nothing read yet) stay empty.
+function formatLiveValue(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (typeof v === 'number') {
+    if (Number.isInteger(v)) return String(v);
+    const a = Math.abs(v);
+    if (a >= 100000) return v.toFixed(0);
+    if (a >= 1000) return v.toFixed(1);
+    return String(+v.toPrecision(5));
+  }
+  const s = String(v);
+  return s.length > 14 ? s.slice(0, 13) + '…' : s;
+}
+async function refreshSubListValues() {
+  if (document.hidden) return;
+  try {
+    const resp = await fetch('/chart/live-values');
+    if (!resp.ok) return;
+    const values = (await resp.json()).values || {};
+    document.querySelectorAll('#subList .sub-live').forEach(el => {
+      const text = formatLiveValue(values[el.dataset.subId]);
+      if (el.textContent !== text) el.textContent = text;
+    });
+  } catch (e) { /* server restarting: keep what is shown */ }
+}
+if (document.querySelector('#subList .sub-live')) {
+  refreshSubListValues();
+  setInterval(refreshSubListValues, 3000);
+  document.addEventListener('visibilitychange', refreshSubListValues);
+}
+
 function filterSubList() {
   const q = (document.getElementById('subFilterInput')?.value || '').trim().toLowerCase();
   const serverId = document.getElementById('subServerFilter')?.value || '';

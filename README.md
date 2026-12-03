@@ -223,6 +223,14 @@ A chart configuration (selected signals, multipliers, interval, time window, log
 
 Saved views are included in the config backup/restore.
 
+### History
+
+The **History** page shows the same signals over the values recorded in InfluxDB: pick a range (15 min to 1 year, from – to, or start + duration), zoom and pan. Each point of the chart covers a time window; the band around the line is the smallest and largest value of the window.
+
+- **Line** — what the line shows per window: **Mean**, **Median** or **Last** value. For true / false signals the mean is the share of the window the signal was on (0.6 = on in 6 of 10 stored values); choose Last to see on / off as it was. The median needs every stored value and is slow for long ranges.
+- **Export CSV** — downloads the selected signals of the visible window from InfluxDB: one row per window (as in the chart, or 1 s to 1 day), one column per signal with the chosen Mean / Median / Last, local time and UTC, in the same three formats as the SQLite export.
+- The border between the signal list and the chart can be dragged (double-click resets it); the list shows each signal's current value.
+
 ### Embedded Chart
 
 Any saved view can be embedded in an external page (dashboard, HMI, wiki) via an iframe:
