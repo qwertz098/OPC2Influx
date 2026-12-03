@@ -187,6 +187,27 @@ def _influx_targets(state: RuntimeState) -> list:
 _EXPORT_MAX_ROWS = 200_000     # windows per CSV export
 
 
+def pick_history_bucket(target, start_ms: int, every_s: int, now_ms: int) -> tuple[str, int]:
+    """(bucket, its resolution in s; 0 = as written) History reads a range from.
+
+    Candidates are the target's bucket and its history buckets (downsampled
+    copies). Of those that reach back to the start of the range, the coarsest
+    one that still has at least one value per chart window (every_s) is taken:
+    nothing visible is lost, and InfluxDB reads far fewer values. If all are
+    coarser than the window, the finest one; if none reaches back far enough,
+    the one that reaches back furthest.
+    """
+    cands = [(target.bucket, 0, target.history_raw_days)]
+    cands += [(b.bucket, b.resolution_seconds, b.retention_days) for b in target.history_buckets]
+    age_days = (now_ms - start_ms) / 86_400_000
+    reach = [c for c in cands if not c[2] or c[2] >= age_days]
+    if not reach:
+        reach = [max(cands, key=lambda c: c[2])]
+    fine = [c for c in reach if c[1] <= every_s]
+    name, resolution, _ = max(fine, key=lambda c: c[1]) if fine else min(reach, key=lambda c: c[1])
+    return name, resolution
+
+
 @router.post("/history/data")
 async def history_data(request: Request, state: RuntimeState = Depends(get_state)):
     payload, status = await _history_query(state, await request.json())
@@ -232,6 +253,9 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
         every_s = every
         if (end_ms - start_ms) / 1000 / every_s > _EXPORT_MAX_ROWS:
             return {"error": f"More than {_EXPORT_MAX_ROWS} rows: choose a larger interval or a shorter range"}, 400
+    bucket, bucket_res = pick_history_bucket(
+        target, start_ms, every_s, int(datetime.now(timezone.utc).timestamp() * 1000))
+    every_s = max(every_s, bucket_res)       # no finer than what the bucket holds
     strips = {s.id: s.name_strip_prefixes for s in state.config.servers.servers}
     subs = {(s.server_id, s.node_id): s for s in state.config.subscriptions.subscriptions}
 
@@ -250,7 +274,7 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
         query_api = client.query_api()
 
         async def fast(measurement: str, field: str) -> list[list]:
-            flux = history_flux_fast(target.bucket, measurement, field, target.type_suffix, start, stop, every_s, agg)
+            flux = history_flux_fast(bucket, measurement, field, target.type_suffix, start, stop, every_s, agg)
             rows = []
             for table in await query_api.query(flux, org=target.org):
                 for rec in table.records:
@@ -258,7 +282,7 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
             return merge_windows(rows)
 
         async def slow(measurement: str, field: str) -> list[list]:
-            flux = history_flux(target.bucket, measurement, field, target.type_suffix, start, stop, every_s, agg)
+            flux = history_flux(bucket, measurement, field, target.type_suffix, start, stop, every_s, agg)
             points = []
             for table in await query_api.query(flux, org=target.org):
                 for rec in table.records:
@@ -275,7 +299,7 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
             if sub is not None:
                 measurement = apply_name_strips(sub.influxdb.measurement, strips.get(server_id, []))
                 field = sub.influxdb.field_name
-                key = (target.id, measurement, field)
+                key = (f"{target.id}/{bucket}", measurement, field)
                 async with limit:
                     try:
                         # The median needs the raw points: no fast query for it
@@ -305,6 +329,7 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
         # Signals side by side (a few at a time) instead of one after the other
         results = await asyncio.gather(*(one(item) for item in body.get("signals", [])))
     return {"bucket_seconds": every_s, "target": target.display_name, "agg": agg,
+            "bucket": bucket, "bucket_resolution": bucket_res,
             "slow": {"count": len(slow_why), "reason": slow_why[0]} if slow_why else None,
             "error": errors[0] if errors else None, "signals": list(results)}, 200
 

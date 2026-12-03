@@ -411,6 +411,28 @@ function showToast(msg, type) {
 // Side panels (Chart, History): drag the border between panel and main area to
 // change the panel's width; double-click restores the default. The width is kept
 // per page in this browser.
+// InfluxDB target form: propose the History buckets from InfluxDB's buckets and tasks
+async function detectHistoryBuckets(btn, targetId) {
+  const form = btn.closest('form');
+  const msg = form.querySelector('[data-detect-msg]');
+  btn.disabled = true;
+  msg.textContent = 'Reading …';
+  try {
+    const resp = await fetch(`/config/influxdb/${targetId}/history-buckets/detect`);
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || resp.statusText);
+    form.elements['history_buckets'].value = data.text;
+    form.elements['history_raw_days'].value = data.raw_days || '';
+    msg.textContent = data.count
+      ? `${data.count} bucket(s) found. Check the entries, then Save.`
+      : 'No task found that downsamples this bucket into another one.';
+  } catch (e) {
+    msg.textContent = 'Not readable: ' + e.message + '. If access was denied: the token needs read access to buckets and tasks. The buckets can also be entered by hand.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function initSideSplits() {
   document.querySelectorAll('[data-side-split]').forEach(box => {
     const key = 'sideSplit:' + box.dataset.sideSplit;

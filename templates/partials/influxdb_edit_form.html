@@ -66,6 +66,24 @@
             <span class="form-hint">Appends the data type to each field name (e.g. <code>value_float</code>, <code>value_bool</code>). Use as a fallback if InfluxDB schema conflicts occur between different data types writing to the same field.</span>
           </div>
         </div>
+        <div class="form-row">
+          <div class="form-group" style="flex:2">
+            <label class="form-label">History: buckets with downsampled data</label>
+            <textarea class="input" name="history_buckets" rows="3" spellcheck="false"
+                      placeholder="medium, 1m, 365d&#10;archive, 15m">{{ history_buckets_text }}</textarea>
+            <div style="display:flex;align-items:center;gap:.5rem;margin:4px 0">
+              <button type="button" class="btn btn-tool btn-xs" onclick="detectHistoryBuckets(this, '{{ t.id }}')"
+                      title="Looks up the buckets and tasks in InfluxDB (with the saved URL and token) and fills both History fields as a proposal. Nothing is saved until you press Save.">Read from InfluxDB</button>
+              <span class="text-sm text-muted" data-detect-msg></span>
+            </div>
+            <span class="form-hint">Optional. One bucket per line: <code>name, resolution, retention</code> (no retention = forever), e.g. <code>medium, 1m, 365d</code>. For buckets that an InfluxDB task fills with downsampled copies of the bucket above (same measurements and fields). The History page then reads long ranges from the coarsest bucket that is still fine enough for the chart, instead of every stored value. The app does not write to these buckets.</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">History: bucket above keeps (days)</label>
+            <input class="input input-sm" type="number" name="history_raw_days" min="0" step="any" value="{{ t.history_raw_days | float | round(2) if t.history_raw_days else '' }}" placeholder="no limit">
+            <span class="form-hint">Its retention, e.g. 30. Ranges that start earlier are read from the buckets on the left.</span>
+          </div>
+        </div>
         <div class="form-actions form-actions--edit">
           <button type="submit" class="btn btn-primary btn-xs">Save</button>
           <button type="button" class="btn btn-ghost btn-xs"

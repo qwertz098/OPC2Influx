@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from app.config import InfluxTargetConfig, BatchConfig, save_influxdb, resolve_env_strict
+from app.config import (
+    BatchConfig, InfluxTargetConfig, history_buckets_text, parse_history_buckets, resolve_env_strict,
+    save_influxdb,
+)
 from app.dependencies import get_state
-from app.influxdb.bucket_admin import get_bucket_retention, set_bucket_retention
+from app.influxdb.bucket_admin import detect_history_buckets_of, get_bucket_retention, set_bucket_retention
 from app.state import RuntimeState
 
 router = APIRouter(prefix="/config/influxdb")
@@ -72,7 +75,22 @@ async def edit_target_form(
         return HTMLResponse('<span class="badge badge-error">Not found</span>')
     return templates.TemplateResponse(request, "partials/influxdb_edit_form.html", {
         "request": request, "t": target,
+        "history_buckets_text": history_buckets_text(target.history_buckets),
     })
+
+
+@router.get("/{target_id}/history-buckets/detect")
+async def detect_history_buckets_route(target_id: str, state: RuntimeState = Depends(get_state)):
+    """Proposal for the History fields of the edit form, read from InfluxDB's
+    buckets and tasks. Nothing is saved."""
+    target = next((t for t in state.config.influxdb.targets if t.id == target_id), None)
+    if target is None:
+        return JSONResponse({"error": "Target not found"}, status_code=404)
+    try:
+        raw_days, buckets = await detect_history_buckets_of(target)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)[:300] or type(exc).__name__}, status_code=502)
+    return JSONResponse({"raw_days": raw_days, "text": history_buckets_text(buckets), "count": len(buckets)})
 
 
 @router.post("/{target_id}/update")
@@ -83,6 +101,11 @@ async def update_target(
     target = next((t for t in state.config.influxdb.targets if t.id == target_id), None)
     if target is None:
         return RedirectResponse("/config/influxdb", status_code=303)
+    try:                                    # checked first: nothing is changed on an error
+        buckets = parse_history_buckets(str(form.get("history_buckets", "")))
+        raw_days = float(form.get("history_raw_days") or 0)
+    except ValueError as exc:
+        return PlainTextResponse(f"History buckets: {exc}. Go back and correct the entry.", status_code=400)
 
     target.display_name = form.get("display_name", target.display_name)
     target.url = form.get("url", target.url)
@@ -102,6 +125,7 @@ async def update_target(
         target.mode = mode
     target.priority = int(form.get("priority", target.priority))
     target.type_suffix = form.get("type_suffix") == "1"
+    target.history_buckets, target.history_raw_days = buckets, max(0.0, raw_days)
     target.batch.size = max(1, int(form.get("batch_size", target.batch.size)))
     target.batch.flush_interval_ms = max(50, int(form.get("flush_interval_ms", target.batch.flush_interval_ms)))
     target.batch.max_retries = max(0, int(form.get("max_retries", target.batch.max_retries)))
