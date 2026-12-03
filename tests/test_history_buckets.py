@@ -180,9 +180,14 @@ def test_init_creates_only_what_is_missing(monkeypatch):
     assert created["buckets"] == [("archive", 0), ("year", 730 * 86400)]
     assert len(created["tasks"]) == 2 and 'to(bucket: "archive")' in created["tasks"][0]
     assert "aggregateWindow(every: 15m, fn: last, createEmpty: false)" in created["tasks"][0]
-    assert 'every: 1h, offset: 5m' in created["tasks"][0] and 'from(bucket: "raw")' in created["tasks"][1]
+    assert 'every: 1h, offset: 5m' in created["tasks"][0] and 'from(bucket: "raw")' in created["tasks"][0]
+    # medium's existing task keeps the last value only: archive is fed from raw.
+    # year is fed from archive, whose new task keeps mean / min / max
+    assert 'name: "archive-to-year"' in created["tasks"][1] and 'from(bucket: "archive")' in created["tasks"][1]
+    assert "/_min$/" in created["tasks"][1] and "fn: min" in created["tasks"][1]
     assert report[0] == "medium: bucket exists, a task already writes to it"
     assert report[1] == "archive: bucket created, task raw-to-archive created"
+    assert report[2] == "year: bucket created, task archive-to-year created"
     assert buckets[0].since == "" and buckets[1].since and buckets[2].since      # new ones: empty before today
 
 
@@ -271,9 +276,15 @@ def test_archive_task_keeps_last_and_for_numbers_mean_min_max():
     assert flux.count('|> to(bucket: "medium")') == 4
     assert "src()\n    |> aggregateWindow(every: 1m, fn: last, createEmpty: false)" in flux       # every type
     for fn in ("mean", "min", "max"):
-        assert (f"numbers()\n    |> aggregateWindow(every: 1m, fn: {fn}, createEmpty: false)\n"
+        assert (f"numbers\n    |> aggregateWindow(every: 1m, fn: {fn}, createEmpty: false)\n"
                 f'    |> map(fn: (r) => ({{r with _field: r._field + "_{fn}"}}))') in flux
         assert f'yield(name: "{fn}")' in flux                    # several results need names
+    assert "numbers = src()" in flux and "numbers()" not in flux          # one read for the three
+    chained = archive_task("raw", HistoryBucketConfig(bucket="archive", resolution_seconds=900), source="medium")[1]
+    assert 'name: "medium-to-archive", every: 1h, offset: 5m' in chained and "types" not in chained
+    assert 'filter(fn: (r) => r._field !~ /_(mean|min|max)$/)\n    |> aggregateWindow(every: 15m, fn: last' in chained
+    assert 'filter(fn: (r) => r._field =~ /_mean$/)\n    |> aggregateWindow(every: 15m, fn: mean' in chained
+    assert history_buckets_text(detect_history_buckets("raw", {}, [chained, flux])[1]) == "medium, 1m\narchive, 15m"
     # the app recognises its own task again
     assert history_buckets_text(detect_history_buckets("raw", {"raw": 0, "medium": 0}, [flux])[1]) == "medium, 1m"
 
