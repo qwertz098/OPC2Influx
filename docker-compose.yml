@@ -14,8 +14,8 @@ services:
       - APP_DATA_DIR=/data
       - APP_HOST=0.0.0.0
       - APP_PORT=8000
-      # InfluxDB token — reference a secret or set directly
-      - INFLUXDB_TOKEN=${INFLUXDB_TOKEN:?set INFLUXDB_TOKEN in .env}
+      # InfluxDB token — optional: it can also be entered in the web UI (InfluxDB target)
+      - INFLUXDB_TOKEN=${INFLUXDB_TOKEN:-}
       # Site label shown in browser tab and email subjects
       - SITE_NAME=${SITE_NAME:-}
       # SMTP email configuration
@@ -43,12 +43,18 @@ services:
     volumes:
       - influx_data:/var/lib/influxdb2
     environment:
-      - DOCKER_INFLUXDB_INIT_MODE=setup
+      # Both values are optional and there are no built-in defaults:
+      # - INFLUXDB_ADMIN_PASSWORD set (8 characters or more): a new InfluxDB is set up
+      #   automatically (user admin, org myorg, bucket opcua), with INFLUXDB_TOKEN as
+      #   its admin token if given, otherwise with a generated one.
+      # - not set: InfluxDB starts without a user; create one in its own web UI
+      #   (http://localhost:8086) and enter the token it shows in the app's UI.
+      - DOCKER_INFLUXDB_INIT_MODE=${INFLUXDB_ADMIN_PASSWORD:+setup}
       - DOCKER_INFLUXDB_INIT_USERNAME=admin
-      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUXDB_ADMIN_PASSWORD:?set INFLUXDB_ADMIN_PASSWORD in .env}
+      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUXDB_ADMIN_PASSWORD:-}
       - DOCKER_INFLUXDB_INIT_ORG=myorg
       - DOCKER_INFLUXDB_INIT_BUCKET=opcua
-      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUXDB_TOKEN:?set INFLUXDB_TOKEN in .env}
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUXDB_TOKEN:-}
     healthcheck:
       test: ["CMD", "influx", "ping"]
       interval: 10s

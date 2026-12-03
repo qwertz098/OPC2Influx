@@ -584,7 +584,7 @@ Copy `.env.example` to `.env`, fill in your values, then:
 docker compose up -d
 ```
 
-`INFLUXDB_TOKEN` and `INFLUXDB_ADMIN_PASSWORD` must be set — there are no built-in defaults, and `docker compose` stops with a message if one is missing. InfluxDB (port 8086) is published on `127.0.0.1` only; set `INFLUXDB_BIND=0.0.0.0` to reach it from other machines. The app runs as an unprivileged user inside the container (`APP_RUN_AS_ROOT=1` keeps root).
+`INFLUXDB_TOKEN` and `INFLUXDB_ADMIN_PASSWORD` are optional, and there are no built-in defaults. With `INFLUXDB_ADMIN_PASSWORD` set (8 characters or more), a new InfluxDB is set up automatically (user `admin`, org `myorg`, bucket `opcua`) with `INFLUXDB_TOKEN` as its admin token. Without it, InfluxDB starts empty: create the user in its own web UI at `http://localhost:8086` and enter the token it shows in this app's UI (InfluxDB target). InfluxDB (port 8086) is published on `127.0.0.1` only; set `INFLUXDB_BIND=0.0.0.0` to reach it from other machines. The app runs as an unprivileged user inside the container (`APP_RUN_AS_ROOT=1` keeps root).
 
 Minimal `.env` example with multiple alert recipients:
 
