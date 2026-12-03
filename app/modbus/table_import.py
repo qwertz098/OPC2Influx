@@ -21,7 +21,7 @@ PROMPT = """Extract the Modbus register map from the document below as a Markdow
 | name | area | address | type | order | bit | scale | offset | unit_id |
 
 - name: short unique signal name, letters, digits, dots and underscores (e.g. Boiler.Temperature)
-- area: holding, input, coil or discrete
+- area: holding, input, coil or discrete (or the read function code: 0x03, 0x04, 0x01, 0x02)
 - address: 0-based protocol address as a decimal number. If the document uses Modicon numbers (40001, 30001, 10001, 00001), write those as they are.
 - type: uint16, int16, uint32, int32, float32, uint64, int64, float64 or bool
 - order: byte/word order for 32/64-bit values: ABCD (big-endian), CDAB (word swap), BADC or DCBA; leave empty if not stated
@@ -82,6 +82,31 @@ _AREAS = [
     (r"^(fc ?0?1|0?1|0x|co|coils?|.*coil.*|spule.*)$", "coil"),
     (r"^(fc ?0?2|0?2|1x|di|discrete.*|.*discrete input.*|digitaleingang.*|read discrete.*)$", "discrete"),
 ]
+
+
+# function code → area. Write codes name the area they write to.
+_FUNCTION_AREAS = {1: "coil", 5: "coil", 15: "coil", 2: "discrete", 4: "input",
+                   3: "holding", 6: "holding", 16: "holding", 22: "holding", 23: "holding"}
+
+
+def _area_from_function(cell: str) -> str:
+    """Area from a cell that holds only function codes: "0x03", "03h", "FC 4",
+    "3/16", "0x03 / 0x10" (read / write). "" if the cell is something else."""
+    parts = [p for p in re.split(r"[\s/,;+&|]+|\bund\b|\band\b|\bor\b|\boder\b", cell.lower()) if p]
+    if parts and parts[0] in ("fc", "function", "funktion", "code"):
+        parts = parts[1:]
+    areas = []
+    for part in parts:
+        m = re.fullmatch(r"(?:fc)?(?:(0x[0-9a-f]{1,2})|([0-9a-f]{1,2})h|(\d{1,2}))", part)
+        if not m:
+            return ""
+        code = int(m.group(1), 16) if m.group(1) else int(m.group(2), 16) if m.group(2) else int(m.group(3))
+        if code == 10 and m.group(3) and m.group(3) == "10":
+            code = 16                                # "10" in a function column means 0x10
+        if code not in _FUNCTION_AREAS:
+            return ""
+        areas.append(_FUNCTION_AREAS[code])
+    return areas[0] if areas else ""
 
 
 def _key(header: str) -> str:
@@ -195,10 +220,15 @@ def normalize(row: dict, modicon: bool = True) -> dict:
     acell = (row.get("area") or "").strip().lower()
     area = ""
     if acell:
+        area = _area_from_function(acell)
+        codes = re.search(r"\(([^()]*)\)\s*$", acell)        # "Read Holding Registers (0x03)"
+        if not area and codes:
+            area = _area_from_function(codes.group(1))
         for pattern, a in _AREAS:
+            if area:
+                break
             if re.match(pattern, acell):
                 area = a
-                break
         if not area:
             raise ValueError(f"area: unknown ({row.get('area')})")
 

@@ -80,3 +80,21 @@ async def test_paste_routes(async_client, tmp_config_dir):
     assert r.json() == {"added": 1, "updated": 1, "errors": []}
     subs = {s["display_name"]: s for s in yaml.safe_load((tmp_config_dir / "subscriptions.yaml").read_text())["subscriptions"]}
     assert subs["Vorlauftemperatur"]["modbus"]["scale"] == 0.5 and len(subs) == 7
+
+
+def test_area_from_function_codes():
+    def area(cell, address="12"):
+        return normalize({"name": "x", "area": cell, "address": address})["area"]
+
+    assert [area(c) for c in ("0x03", "03h", "FC03", "fc 3", "3", "0x10", "16", "10", "0x06", "3/16", "0x03 / 0x10")] \
+        == ["holding"] * 11
+    assert [area(c) for c in ("0x04", "FC 04", "4", "04h")] == ["input"] * 4
+    assert [area(c) for c in ("0x01", "1", "0x05", "0x0F", "15", "FC1/FC5")] == ["coil"] * 6
+    assert [area(c) for c in ("0x02", "2", "FC02")] == ["discrete"] * 3
+    assert area("Read Holding Registers (0x03)") == "holding" and area("Read Input Registers (FC 04)") == "input"
+    assert area("0x") == "coil" and area("4x") == "holding" and area("holding") == "holding"   # as before
+    rows = parse_rows("name;function;address;type\nT1;0x04;7;INT\nSet;0x10;8;UINT\n")
+    assert [normalize(r)["area"] for r in rows] == ["input", "holding"]
+    import pytest
+    with pytest.raises(ValueError):
+        area("0x63")
