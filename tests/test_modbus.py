@@ -309,3 +309,38 @@ async def test_preview_and_bits(async_client, tmp_config_dir):
     finally:
         await server.stop()
     assert ("float32 CDAB", 21.5) in interpretations(encode(21.5, "float32", "CDAB"))
+
+
+@pytest.mark.asyncio
+async def test_write_function_mode_picks_the_function_codes():
+    """Server setting "Write function": automatic, always 0x10 / 0x0F, always 0x06 / 0x05."""
+    from app.modbus.client import ModbusTcpClient
+
+    sent = []
+
+    class _Client(ModbusTcpClient):
+        async def _request(self, unit, pdu):
+            sent.append((pdu[0], int.from_bytes(pdu[1:3], "big")))
+            return pdu
+
+    c = _Client("127.0.0.1", 1)
+    await c.write_registers(1, 10, [7])
+    await c.write_registers(1, 10, [7, 8])
+    await c.write_registers(1, 10, [7], "multiple")
+    await c.write_registers(1, 10, [7, 8], "single")
+    await c.write_coils(1, 3, [True])
+    await c.write_coils(1, 3, [True], "multiple")
+    await c.write_coils(1, 3, [True, False], "single")
+    assert sent == [(6, 10), (16, 10), (16, 10), (6, 10), (6, 11), (5, 3), (15, 3), (5, 3), (5, 4)]
+
+
+def test_write_function_is_read_from_the_server_form():
+    from app.config import ModbusServerSettings
+    from app.routers.server_config import _modbus_settings
+
+    old = ModbusServerSettings()
+    assert old.write_function == "auto"
+    _url, new = _modbus_settings({"mb_host": "10.0.0.5", "mb_port": "502", "mb_write_function": "multiple"}, old)
+    assert new.write_function == "multiple"
+    _url, kept = _modbus_settings({"mb_host": "10.0.0.5", "mb_port": "502", "mb_write_function": "bogus"}, new)
+    assert kept.write_function == "multiple"

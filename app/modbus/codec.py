@@ -15,10 +15,10 @@ from typing import Any, Optional
 
 AREAS = {
     # area: (read function code, bit area, label)
-    "coil": (1, True, "Coil"),
-    "discrete": (2, True, "Discrete input"),
-    "input": (4, False, "Input register"),
-    "holding": (3, False, "Holding register"),
+    "coil": (1, True, "Coil (0x01)"),
+    "discrete": (2, True, "Discrete input (0x02)"),
+    "input": (4, False, "Input register (0x04)"),
+    "holding": (3, False, "Holding register (0x03)"),
 }
 AREA_SHORT = {"coil": "co", "discrete": "di", "input": "ir", "holding": "hr"}
 

@@ -122,6 +122,10 @@ class ModbusServerSettings(BaseModel):
     order: Literal["ABCD", "CDAB", "BADC", "DCBA"] = "ABCD"   # default byte / word order
     max_registers: int = 125         # per read request (some devices accept fewer)
     max_gap: int = 10                # unused registers read along to save requests
+    # Function used when the app writes to the device (Outputs): "auto" = 0x06 / 0x05
+    # for one value and 0x10 / 0x0F for several, "multiple" = always 0x10 / 0x0F,
+    # "single" = always 0x06 / 0x05 (one request per register / coil)
+    write_function: Literal["auto", "single", "multiple"] = "auto"
 
 
 class ServerConfig(BaseModel):
