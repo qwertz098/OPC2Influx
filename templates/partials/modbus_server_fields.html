@@ -38,4 +38,13 @@
     <label class="form-label" title="Unused registers between two configured ones that are read along to save a request">Max. gap</label>
     <input class="input" type="number" name="mb_max_gap" value="{{ mb.max_gap if mb else 10 }}" min="0" max="100">
   </div>
+  <div class="form-group" style="flex:0 0 300px">
+    <label class="form-label" title="Function code the app uses when it writes to this device (Outputs). Reading is set per register by its area: coil 0x01, discrete input 0x02, holding register 0x03, input register 0x04. Some devices accept only 0x10, others only 0x06.">Write function</label>
+    {% set _w = mb.write_function if mb else 'auto' %}
+    <select class="select" name="mb_write_function">
+      {% for w, t in [('auto','Automatic · 0x06 one register, 0x10 several'),('multiple','Always 0x10 (coils 0x0F)'),('single','Always 0x06 (coils 0x05), one by one')] %}
+      <option value="{{ w }}" {% if _w == w %}selected{% endif %}>{{ t }}</option>
+      {% endfor %}
+    </select>
+  </div>
 </div>

@@ -366,6 +366,7 @@ Besides OPC UA, the app reads Modbus TCP devices. A device is added on the **Ser
 - **Timeout** — per request
 - **Byte / word order** — default order of 32/64-bit values: `ABCD` (big-endian), `CDAB` (word swap), `BADC` (byte swap) or `DCBA` (little-endian)
 - **Max. registers / read** (125 by protocol; some devices accept fewer) and **Max. gap** — registers that lie close together are read in one request, reading up to this many unused registers along
+- **Write function** — function code used when the app writes to the device (Outputs): automatic (`0x06` for one register, `0x10` for several; coils `0x05` / `0x0F`), always `0x10` / `0x0F`, or always `0x06` / `0x05` with one request per register. Reading is set per register by its area: coil `0x01`, discrete input `0x02`, holding register `0x03`, input register `0x04`
 
 ### Registers
 

@@ -196,10 +196,12 @@ class ModbusManager:
         client = self._clients.get(server_id)
         if client is None or not client.connected:
             raise ConnectionError("not connected")
+        srv = next((s for s in self.servers() if s.id == server_id), None)
+        mode = srv.modbus.write_function if srv else "auto"
         if area == "coil":
-            await client.write_coils(unit, address, [bool(v) for v in values])
+            await client.write_coils(unit, address, [bool(v) for v in values], mode)
         else:
-            await client.write_registers(unit, address, [int(v) for v in values])
+            await client.write_registers(unit, address, [int(v) for v in values], mode)
 
     async def read_raw(self, srv: ServerConfig, unit: int, function: int, address: int, count: int) -> list:
         """One read over the running connection, or a short-lived one if the

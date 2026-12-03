@@ -31,12 +31,14 @@ def _modbus_settings(form, old: ModbusServerSettings | None = None) -> tuple[str
     if ":" in host:
         host = f"[{host}]"                                        # IPv6
     order = form.get("mb_order", old.order)
+    write_function = form.get("mb_write_function", old.write_function)
     return f"modbus-tcp://{host}:{port}", ModbusServerSettings(
         unit_id=_int(form, "mb_unit_id", old.unit_id, 0, 255),
         timeout_ms=_int(form, "mb_timeout_ms", old.timeout_ms, 100, 60000),
         order=order if order in ("ABCD", "CDAB", "BADC", "DCBA") else old.order,
         max_registers=_int(form, "mb_max_registers", old.max_registers, 1, 125),
         max_gap=_int(form, "mb_max_gap", old.max_gap, 0, 100),
+        write_function=write_function if write_function in ("auto", "single", "multiple") else old.write_function,
     )
 
 
