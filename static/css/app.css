@@ -304,6 +304,8 @@ textarea.input { resize: vertical; }
   display: grid; grid-template-columns: var(--side-w, 300px) 1fr; gap: 1rem;
   align-items: start; position: relative;
 }
+/* Card whose height the user sets by dragging its lower right corner (remembered) */
+.resize-height { height: 42vh; min-height: 150px; max-height: 85vh; resize: vertical; overflow: hidden; flex-shrink: 0; }
 .side-split-handle {
   position: absolute; top: 0; bottom: 0; left: var(--side-w, 300px); width: 1rem;
   cursor: col-resize; touch-action: none; z-index: 2;
