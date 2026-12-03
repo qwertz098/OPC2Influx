@@ -72,6 +72,11 @@ def test_fast_query_aggregates_on_the_stored_series():
     for fn in ("sum", "count", "min", "max"):
         assert f'fn: {fn}) |> toFloat() |> set(key: "agg", value: "{fn}")' in flux
     assert flux.count("every: 60s, createEmpty: false") == 4
+    # one read per aggregate (a shared read is not aggregated in the storage engine)
+    assert "src = () => from(" in flux and flux.count("src() |> aggregateWindow") == 4
+    # type suffixes as plain comparisons, no regular expression
+    suffixed = history_flux_fast("b", "m", "value", True, START, STOP, 60)
+    assert "=~" not in suffixed and 'r._field == "value_float"' in suffixed
 
 
 def test_merge_windows_weights_the_mean_by_point_count():
@@ -115,10 +120,11 @@ async def test_history_falls_back_for_signals_the_fast_query_cannot_do(async_cli
         def query_api(self): return FakeQuery()
 
     monkeypatch.setattr(chart, "InfluxDBClientAsync", FakeClient)
-    monkeypatch.setattr(chart, "_slow_signals", set())
+    monkeypatch.setattr(chart, "_slow_signals", {})
     body = {"signals": [{"server_id": "s", "node_id": "n"}], "from": 0, "to": 3_600_000}
     first = (await async_client.post("/chart/history/data", json=body)).json()
     assert first["error"] is None and first["signals"][0]["points"] == [[int(when.timestamp() * 1000), 0.5, 0.0, 1.0]]
+    assert first["slow"] == {"count": 1, "reason": "unsupported aggregate column type bool"}
     await async_client.post("/chart/history/data", json=body)
     assert queries == ["fast", "slow", "slow"]
 
@@ -208,7 +214,7 @@ async def test_history_export_reads_influx_and_checks_the_row_count(async_client
         def query_api(self): return FakeQuery()
 
     monkeypatch.setattr(chart, "InfluxDBClientAsync", FakeClient)
-    monkeypatch.setattr(chart, "_slow_signals", set())
+    monkeypatch.setattr(chart, "_slow_signals", {})
     body = {"signals": [{"server_id": "sx", "node_id": "nx"}], "from": 0, "to": 3_600_000,
             "target_id": "tx", "agg": "last", "every": 300, "format": "excel_dot"}
     resp = await async_client.post("/chart/history/export.csv", json=body)

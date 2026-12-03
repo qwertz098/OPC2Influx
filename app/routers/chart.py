@@ -127,13 +127,21 @@ def history_flux_fast(bucket: str, measurement: str, field: str, type_suffix: bo
     """
     fmt = "%Y-%m-%dT%H:%M:%SZ"
     window = f'every: {every_s}s, createEmpty: false, timeSrc: "_start"'
+    # Plain comparisons instead of field_filter()'s regular expression: InfluxDB
+    # can then pick the series from its index and aggregate in the storage engine
+    names = [field] + ([f"{field}_float", f"{field}_integer", f"{field}_bool"] if type_suffix else [])
+    fields = " or ".join(f"r._field == {_flux_str(n)}" for n in names)
     parts = ",\n".join(
-        f'  src |> aggregateWindow({window}, fn: {fn}) |> toFloat() |> set(key: "agg", value: "{fn}")'
+        f'  src() |> aggregateWindow({window}, fn: {fn}) |> toFloat() |> set(key: "agg", value: "{fn}")'
         for fn in (("last", "min", "max") if agg == "last" else ("sum", "count", "min", "max")))
     return (
-        f"src = from(bucket: {_flux_str(bucket)})\n"
+        # A function, called once per aggregate: every aggregate then has its own
+        # read. With one shared read the windows are not aggregated in the storage
+        # engine (InfluxDB only does that for a read with a single consumer) and
+        # all raw points are loaded after all
+        f"src = () => from(bucket: {_flux_str(bucket)})\n"
         f"  |> range(start: {start.strftime(fmt)}, stop: {stop.strftime(fmt)})\n"
-        f"  |> filter(fn: (r) => r._measurement == {_flux_str(measurement)} and {field_filter(field, type_suffix)})\n"
+        f"  |> filter(fn: (r) => r._measurement == {_flux_str(measurement)} and ({fields}))\n"
         f"union(tables: [\n{parts},\n])\n"
         f'  |> keep(columns: ["_time", "_value", "agg"])\n'
     )
@@ -167,7 +175,8 @@ def merge_windows(rows) -> list[list]:
 
 # (target id, measurement, field) of signals the fast query failed for (booleans):
 # they go straight to the query that converts first
-_slow_signals: set[tuple[str, str, str]] = set()
+_slow_signals: dict[tuple[str, str, str], str] = {}      # → why (InfluxDB's message)
+_LONG_RANGE_MS = 7 * 86_400_000          # above: more time for the query
 _HISTORY_PARALLEL = 4          # signals queried at the same time
 
 
@@ -232,10 +241,12 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
         token = resolve_env(target.token)
 
     errors: list[str] = []
+    slow_why: list[str] = []          # signals that needed the query over the raw points
     limit = asyncio.Semaphore(_HISTORY_PARALLEL)
 
     async with InfluxDBClientAsync(url=target.url, token=token, org=target.org,
-                                   timeout=120_000 if export else 30_000) as client:
+                                   timeout=120_000 if export or end_ms - start_ms > _LONG_RANGE_MS
+                                   else 30_000) as client:
         query_api = client.query_api()
 
         async def fast(measurement: str, field: str) -> list[list]:
@@ -280,11 +291,13 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
                                 logger.info("History: fast query not usable for %s (%s), using the "
                                             "converting query", measurement, str(exc)[:120])
                                 points = await slow(measurement, field)
-                                _slow_signals.add(key)
+                                _slow_signals[key] = str(exc)[:200] or type(exc).__name__
                     except Exception as exc:
                         errors.append(str(exc)[:200] or type(exc).__name__)
                         logger.warning("History query failed for %s: %s", measurement, exc)
             result = {"server_id": server_id, "node_id": node_id, "points": points, "missing": not points}
+            if sub is not None and agg != "median" and key in _slow_signals:
+                slow_why.append(_slow_signals[key])
             if export:
                 result["label"] = label
             return result
@@ -292,6 +305,7 @@ async def _history_query(state: RuntimeState, body: dict, export: bool = False) 
         # Signals side by side (a few at a time) instead of one after the other
         results = await asyncio.gather(*(one(item) for item in body.get("signals", [])))
     return {"bucket_seconds": every_s, "target": target.display_name, "agg": agg,
+            "slow": {"count": len(slow_why), "reason": slow_why[0]} if slow_why else None,
             "error": errors[0] if errors else None, "signals": list(results)}, 200
 
 
