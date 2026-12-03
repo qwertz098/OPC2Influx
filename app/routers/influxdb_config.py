@@ -89,10 +89,11 @@ async def detect_history_buckets_route(target_id: str, state: RuntimeState = Dep
     if target is None:
         return JSONResponse({"error": "Target not found"}, status_code=404)
     try:
-        raw_days, buckets = await detect_history_buckets_of(target)
+        raw_days, buckets, seen = await detect_history_buckets_of(target)
     except Exception as exc:
         return JSONResponse({"error": str(exc)[:300] or type(exc).__name__}, status_code=502)
-    return JSONResponse({"raw_days": raw_days, "text": history_buckets_text(buckets), "count": len(buckets)})
+    return JSONResponse({"raw_days": raw_days, "text": history_buckets_text(buckets), "count": len(buckets),
+                         "seen": seen})
 
 
 @router.post("/{target_id}/history-buckets/init")

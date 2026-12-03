@@ -134,7 +134,9 @@ def detect_history_buckets(main: str, retention_s: dict[str, int],
     return round(retention_s.get(main, 0) / 86400, 3), buckets
 
 
-def _sync_detect_history_buckets(cfg: InfluxTargetConfig) -> tuple[float, list[HistoryBucketConfig]]:
+def _sync_detect_history_buckets(cfg: InfluxTargetConfig) -> tuple[float, list[HistoryBucketConfig], dict]:
+    """(days the bucket keeps, levels found, what was looked at: number of tasks
+    the token can see and the buckets they read from — to say why nothing was found)."""
     with InfluxDBClient(url=cfg.url, token=resolve_env_strict(cfg.token), org=cfg.org) as client:
         try:
             found = client.buckets_api().find_buckets(limit=100).buckets or []
@@ -144,10 +146,13 @@ def _sync_detect_history_buckets(cfg: InfluxTargetConfig) -> tuple[float, list[H
     retention = {b.name: (b.retention_rules[0].every_seconds or 0) if b.retention_rules else 0 for b in found}
     if cfg.bucket not in retention:
         raise ValueError(f"Bucket '{cfg.bucket}' not found (or the token may not read it)")
-    return detect_history_buckets(cfg.bucket, retention, [t.flux or "" for t in tasks])
+    fluxes = [t.flux or "" for t in tasks]
+    sources = sorted({m.group(1) for f in fluxes for m in [re.search(r'from\(\s*bucket:\s*"([^"]+)"', f)] if m})
+    raw_days, levels = detect_history_buckets(cfg.bucket, retention, fluxes)
+    return raw_days, levels, {"bucket": cfg.bucket, "tasks": len(fluxes), "task_sources": sources}
 
 
-async def detect_history_buckets_of(cfg: InfluxTargetConfig) -> tuple[float, list[HistoryBucketConfig]]:
+async def detect_history_buckets_of(cfg: InfluxTargetConfig) -> tuple[float, list[HistoryBucketConfig], dict]:
     return await asyncio.to_thread(_sync_detect_history_buckets, cfg)
 
 

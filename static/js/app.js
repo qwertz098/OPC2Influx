@@ -535,9 +535,14 @@ function initHistoryLevels(root) {
       const resp = await fetch(`/config/influxdb/${box.dataset.targetId}/history-buckets/detect`);
       if (!resp.ok) return;
       const data = await resp.json();
-      if (!data.count) {          // InfluxDB answered, nothing found: rows of the table get the hint
-        form._historyLevelsFound = new Set();
-        renderHistoryLevels(form);
+      if (!data.count) {
+        // Nothing found. With tasks visible, the rows of the table really are missing in
+        // InfluxDB and get the hint; with none visible the token may just not read tasks
+        if (data.seen && data.seen.tasks) {
+          form._historyLevelsFound = new Set();
+          renderHistoryLevels(form);
+        }
+        if (msg && form.elements['history_buckets'].value.trim()) msg.textContent = historyLevelsNotFoundText(data.seen);
         return;
       }
       const r = applyFoundHistoryLevels(form, data, false);
@@ -549,6 +554,18 @@ function initHistoryLevels(root) {
   });
 }
 document.addEventListener('htmx:afterSwap', evt => initHistoryLevels(evt.detail && evt.detail.target));
+
+// Why "Read from InfluxDB" found no level: says what InfluxDB showed
+function historyLevelsNotFoundText(seen) {
+  if (!seen) return 'No task found that downsamples this bucket into another one.';
+  if (!seen.tasks) {
+    return 'InfluxDB shows this token no tasks at all. If downsampling tasks exist, the token lacks read access to tasks; ' +
+           'add the levels by hand (+ Add level) or use a token that may read tasks.';
+  }
+  return `${seen.tasks} task(s) visible, but none copies bucket "${seen.bucket}" into another one with aggregateWindow ... to(bucket: ...). ` +
+         `The tasks read from: ${seen.task_sources.join(', ') || 'no bucket recognised'}. ` +
+         'If that is another bucket than the one of this target, check the Bucket field above.';
+}
 
 // InfluxDB target form: propose the History buckets from InfluxDB's buckets and tasks
 async function detectHistoryBuckets(btn, targetId) {
@@ -564,7 +581,7 @@ async function detectHistoryBuckets(btn, targetId) {
     form.elements['history_raw_days'].value = data.raw_days || '';
     msg.textContent = data.count
       ? `${data.count} level(s) found in InfluxDB (greyed). Save to use them for History.`
-      : 'No task found that downsamples this bucket into another one.';
+      : historyLevelsNotFoundText(data.seen);
   } catch (e) {
     msg.textContent = 'Not readable: ' + e.message + '. If access was denied: the token needs read access to buckets and tasks. The levels can also be entered by hand.';
   } finally {
