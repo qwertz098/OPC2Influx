@@ -448,12 +448,20 @@ function renderHistoryLevels(form) {
           <select class="input input-sm" data-k="keepU" style="width:auto"${off}>${opts([['', 'forever'], ['h', 'hours'], ['d', 'days'], ['w', 'weeks'], ['y', 'years']], l.keepU)}</select></span></td>
       <td><input class="input input-sm" type="date" data-k="since" value="${esc(l.since)}" style="width:auto"></td>
       <td><button type="button" class="btn btn-ghost btn-xs" data-remove title="Remove this level from the list (nothing is deleted in InfluxDB)">✕</button></td>
+      <td><span class="hl-missing" hidden title="InfluxDB has no bucket of this name that a downsampling task fills (or the token may not read buckets and tasks). Until it exists, History reads these ranges from the bucket above. Create it with 'Initialize buckets for archiving' (the token needs the right to create buckets and tasks) or in InfluxDB itself.">⚠ not in InfluxDB</span></td>
     </tr>`;
   });
   html += levels.length ? '</tbody></table>' : '<p class="hl-empty">No levels: History reads every range from the bucket above.</p>';
   html += `<button type="button" class="btn btn-tool btn-xs" data-add>+ Add level</button>
            <button type="button" class="btn btn-tool btn-xs" data-suggest title="Fills in two usual levels: 'medium' with one value per minute for 365 days and 'archive' with one per 15 minutes forever">Suggestion</button>`;
   box.innerHTML = html;
+
+  // Only when InfluxDB could be asked (form._historyLevelsFound is set then)
+  const markMissing = () => box.querySelectorAll('tr[data-level]').forEach(tr => {
+    const name = tr.querySelector('[data-k="name"]').value.trim();
+    tr.querySelector('.hl-missing').hidden = !(form._historyLevelsFound && name && !form._historyLevelsFound.has(name));
+  });
+  markMissing();
 
   const write = list => {
     field.value = list.filter(l => l.name.trim()).map(l =>
@@ -473,6 +481,7 @@ function renderHistoryLevels(form) {
       if (!e.target.value) n.value = '';
     }
     write(read());
+    markMissing();
   };
   box.onclick = e => {
     const list = read();
@@ -492,6 +501,9 @@ function renderHistoryLevels(form) {
     renderHistoryLevels(form);
     box.querySelectorAll('[data-k="name"]').forEach(el => { if (el.value === '?') el.value = ''; });
     write(read());
+    box.querySelectorAll('tr[data-level]').forEach(tr => {
+      if (!tr.querySelector('[data-k="name"]').value.trim()) tr.querySelector('.hl-missing').hidden = true;
+    });
   };
 }
 // What InfluxDB has (detect result) into the table: found levels take their
@@ -523,12 +535,16 @@ function initHistoryLevels(root) {
       const resp = await fetch(`/config/influxdb/${box.dataset.targetId}/history-buckets/detect`);
       if (!resp.ok) return;
       const data = await resp.json();
-      if (!data.count) return;
+      if (!data.count) {          // InfluxDB answered, nothing found: rows of the table get the hint
+        form._historyLevelsFound = new Set();
+        renderHistoryLevels(form);
+        return;
+      }
       const r = applyFoundHistoryLevels(form, data, false);
       if (!form.elements['history_raw_days'].value && data.raw_days) form.elements['history_raw_days'].value = data.raw_days;
       if (msg) msg.textContent = r.added
         ? `${data.count} level(s) found in InfluxDB (greyed). Save to use them for History.`
-        : 'Greyed levels exist in InfluxDB.';
+        : 'Greyed levels exist in InfluxDB' + (form.querySelector('.hl-missing:not([hidden])') ? '; the marked ones do not.' : '.');
     } catch {}
   });
 }

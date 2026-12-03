@@ -311,6 +311,7 @@ textarea.input { resize: vertical; }
 .history-levels .hl-num { width: 5.2rem; }
 .history-levels .hl-pair { display: flex; gap: 4px; }
 .history-levels tr.hl-locked input:disabled, .history-levels tr.hl-locked select:disabled { opacity: .55; cursor: not-allowed; }
+.history-levels .hl-missing { font-size: .75rem; color: var(--amber, #b45309); white-space: nowrap; cursor: help; }
 .history-levels .hl-empty { font-size: .8rem; color: var(--text-muted); margin: 2px 0 6px; }
 
 /* Card whose height the user sets by dragging its lower right corner (remembered) */
