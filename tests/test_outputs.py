@@ -84,7 +84,7 @@ def test_overlaps_and_words():
     c = OutputPointConfig(id="c", area="holding", address=5, data_type="uint16", status_address=0)
     d = OutputPointConfig(id="d", area="discrete", address=0)
     assert overlaps([a, b, c, d]) == {"b": "holding 1 is also used by a", "d": "discrete 0 is also used by c"}
-    assert to_words(OutputPointConfig(data_type="uint16"), -5, "ABCD") == [0]          # clamped
+    assert to_words(OutputPointConfig(data_type="uint16"), -5, "ABCD") is None         # out of range: no valid value
     assert to_words(OutputPointConfig(data_type="int16", scale=10), 3.14159, "ABCD") == [31]
     assert to_words(OutputPointConfig(area="coil"), 2.0, "ABCD") == [True]
     assert to_words(OutputPointConfig(), "text", "ABCD") is None

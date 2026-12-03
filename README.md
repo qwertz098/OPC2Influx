@@ -584,10 +584,13 @@ Copy `.env.example` to `.env`, fill in your values, then:
 docker compose up -d
 ```
 
+`INFLUXDB_TOKEN` and `INFLUXDB_ADMIN_PASSWORD` must be set — there are no built-in defaults, and `docker compose` stops with a message if one is missing. InfluxDB (port 8086) is published on `127.0.0.1` only; set `INFLUXDB_BIND=0.0.0.0` to reach it from other machines. The app runs as an unprivileged user inside the container (`APP_RUN_AS_ROOT=1` keeps root).
+
 Minimal `.env` example with multiple alert recipients:
 
 ```env
 INFLUXDB_TOKEN=my-secret-token
+INFLUXDB_ADMIN_PASSWORD=a-long-password
 SITE_NAME=Plant North
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587

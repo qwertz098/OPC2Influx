@@ -89,7 +89,9 @@ def to_words(p: OutputPointConfig, value: Any, order: str) -> Optional[list]:
             return None                  # NaN / infinity have no register value
         if p.data_type in INT_RANGES:
             lo, hi = INT_RANGES[p.data_type]
-            v = int(max(lo, min(hi, round(v))))
+            v = int(round(v))
+            if not lo <= v <= hi:
+                return None              # does not fit the type: "no valid value", not a silently clipped one
         elif p.data_type == "bool":
             v = 1 if v else 0
             return [v]

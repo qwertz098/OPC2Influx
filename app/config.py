@@ -216,6 +216,9 @@ class SubscriptionConfig(BaseModel):
     enabled: bool = True
     active_tags: list[SubTagActivation] = []
     source_folder_id: str = ""   # non-empty = managed by a DynamicFolderConfig
+    # Switched off by hand: the folder scanner leaves it off (it re-enables only
+    # what it disabled itself because the node had vanished)
+    manually_disabled: bool = False
     modbus: Optional[ModbusPointConfig] = None   # set for subscriptions of a Modbus server
 
 
@@ -557,6 +560,7 @@ class ReferenceTriggerConfig(BaseModel):
     delay_seconds: int = 0          # condition must hold this long before it triggers
     pre_seconds: int = 0            # rows before the trigger (from a buffer in memory)
     post_seconds: int = 0           # rows after the trigger
+    keep_events: int = 0            # automatic captures kept per table, oldest deleted first (0 = all)
     step_seconds: int = 1           # spacing of pre / post rows
 
 

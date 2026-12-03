@@ -20,6 +20,19 @@ COOLDOWN_SECONDS = 300  # suppress duplicate alerts within 5 minutes
 SEND_TIMEOUT = 20       # seconds per SMTP step: an unreachable server must not stall the caller for long
 
 
+DETACH_AFTER = 0.5      # seconds a check loop waits for a mail before it goes on
+
+
+async def send_detached(tasks: set, coro) -> None:
+    """Send a mail without holding up the caller's loop: wait briefly (a mail to a
+    healthy server is usually out by then), after that it goes on in the background.
+    ``tasks`` keeps the task referenced until it is done."""
+    task = asyncio.ensure_future(coro)
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    await asyncio.wait({task}, timeout=DETACH_AFTER)
+
+
 class AlertManager:
     def __init__(
         self,

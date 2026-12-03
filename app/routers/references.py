@@ -25,6 +25,9 @@ def _choice_label(state: RuntimeState, sub) -> str:
     return name if name == sub.influxdb.measurement else f"{name} · {sub.influxdb.measurement}"
 
 
+PAGE_ROWS = 2000
+
+
 def _table(state: RuntimeState, table_id: str) -> ReferenceTableConfig | None:
     return next((t for t in state.config.references.tables if t.id == table_id), None)
 
@@ -33,7 +36,10 @@ def _table(state: RuntimeState, table_id: str) -> ReferenceTableConfig | None:
 async def references_page(request: Request, table: str = "", state: RuntimeState = Depends(get_state)):
     tables = state.config.references.tables
     current = _table(state, table) or (tables[0] if tables else None)
-    entries = store.list_entries(current.id) if current else []
+    # The page shows the newest rows only (the CSV / Excel export has all of them):
+    # a table with tens of thousands of rows would take seconds to build and load
+    entries = store.list_entries(current.id, limit=PAGE_ROWS) if current else []
+    counts = store.count_entries()
     subs = state.config.subscriptions.subscriptions
     return templates.TemplateResponse(request, "references.html", {
         "request": request,
@@ -43,7 +49,8 @@ async def references_page(request: Request, table: str = "", state: RuntimeState
         "cols": columns(current, entries) if current else [],
         "has_events": any(e.event is not None for e in entries),
         "trigger_label": signal_label(state, current.trigger.subscription_id) if current else "",
-        "counts": store.count_entries(),
+        "counts": counts,
+        "total_rows": counts.get(current.id, 0) if current else 0,
         "tables_json": [t.model_dump() for t in tables],
         "ref_subs": [{"id": s.id, "label": _choice_label(state, s)} for s in subs],
     })
@@ -70,6 +77,7 @@ async def save_table(request: Request, state: RuntimeState = Depends(get_state))
     trigger.step_seconds = max(1, min(trigger.step_seconds, 3600))
     trigger.pre_seconds = max(0, min(trigger.pre_seconds, 3600))
     trigger.post_seconds = max(0, min(trigger.post_seconds, 3600))
+    trigger.keep_events = max(0, min(trigger.keep_events, 100000))
     table = _table(state, body.get("id") or "")
     if table is None:
         table = ReferenceTableConfig(name=name, signals=signals, trigger=trigger)

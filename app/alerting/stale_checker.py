@@ -14,6 +14,8 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
+from app.alerting.smtp import send_detached
+
 if TYPE_CHECKING:
     from app.state import RuntimeState
 
@@ -25,6 +27,7 @@ class StaleValueChecker:
 
     def __init__(self) -> None:
         self._alerted: dict[str, bool] = {}  # rule.id → already alerted for the current stale episode
+        self._tasks: set[asyncio.Task] = set()    # mails being sent
         self._suppressed: set[str] = set()        # rules skipped in the last check (server disconnected)
         self._resumed_at: dict[str, float] = {}   # rule.id → monotonic time the server was back
 
@@ -90,8 +93,8 @@ class StaleValueChecker:
             logger.warning("Stale value: %s", msg)
 
             if state.alert_manager and rule.send_email:
-                await state.alert_manager.send_alert(
+                await send_detached(self._tasks, state.alert_manager.send_alert(
                     key=f"stale:{rule.id}",
                     subject=f"Stale value: {label}",
                     body=msg,
-                )
+                ))
