@@ -59,3 +59,65 @@ async def test_embed_page_applies_spec(async_client):
     assert "const SHADED = true" in styled.text
     missing = await async_client.get("/chart/embed/nope/light")
     assert missing.status_code == 404
+
+
+def test_fast_query_aggregates_on_the_stored_series():
+    from app.routers.chart import history_flux_fast
+    flux = history_flux_fast('opc"ua', "Line.Speed", "value", False, START, STOP, 60)
+    head = flux.split("union(")[0]
+    # nothing between the filter and the window aggregate: only then InfluxDB can
+    # answer from its storage engine instead of loading every raw point
+    assert "toFloat" not in head and "group()" not in head and "sort(" not in head
+    assert 'from(bucket: "opc\\"ua")' in head
+    for fn in ("sum", "count", "min", "max"):
+        assert f'fn: {fn}) |> toFloat() |> set(key: "agg", value: "{fn}")' in flux
+    assert flux.count("every: 60s, createEmpty: false") == 4
+
+
+def test_merge_windows_weights_the_mean_by_point_count():
+    from app.routers.chart import merge_windows
+    rows = [
+        (0, "sum", 10.0), (0, "count", 4.0), (0, "min", 1.0), (0, "max", 4.0),     # series A
+        (0, "sum", 30.0), (0, "count", 1.0), (0, "min", 30.0), (0, "max", 30.0),   # series B, same window
+        (60, "sum", 6.0), (60, "count", 2.0), (60, "min", 2.0), (60, "max", 4.0),
+        (120, "count", 0.0), (180, "sum", None),                                   # no data: left out
+    ]
+    assert merge_windows(rows) == [[0, 8.0, 1.0, 30.0], [60, 3.0, 2.0, 4.0]]
+
+
+async def test_history_falls_back_for_signals_the_fast_query_cannot_do(async_client, monkeypatch):
+    """A boolean signal makes the fast query fail: the converting query answers,
+    and the next request goes to it directly."""
+    from types import SimpleNamespace
+    import app.routers.chart as chart
+    from app.config import InfluxTargetConfig, SubscriptionConfig
+    from app.main import app
+
+    state = app.state.runtime
+    state.config.influxdb.targets.append(InfluxTargetConfig(id="t1", url="http://x", token="t", bucket="b"))
+    state.config.subscriptions.subscriptions.append(SubscriptionConfig(server_id="s", node_id="n"))
+    queries = []
+    when = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    class FakeQuery:
+        async def query(self, flux, org=None):
+            fast = "fn: sum" in flux
+            queries.append("fast" if fast else "slow")
+            if fast:
+                raise RuntimeError("unsupported aggregate column type bool")
+            rec = SimpleNamespace(values={"mean": 0.5, "min": 0.0, "max": 1.0}, get_time=lambda: when)
+            return [SimpleNamespace(records=[rec])]
+
+    class FakeClient:
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        def query_api(self): return FakeQuery()
+
+    monkeypatch.setattr(chart, "InfluxDBClientAsync", FakeClient)
+    monkeypatch.setattr(chart, "_slow_signals", set())
+    body = {"signals": [{"server_id": "s", "node_id": "n"}], "from": 0, "to": 3_600_000}
+    first = (await async_client.post("/chart/history/data", json=body)).json()
+    assert first["error"] is None and first["signals"][0]["points"] == [[int(when.timestamp() * 1000), 0.5, 0.0, 1.0]]
+    await async_client.post("/chart/history/data", json=body)
+    assert queries == ["fast", "slow", "slow"]

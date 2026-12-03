@@ -102,6 +102,61 @@ def history_flux(bucket: str, measurement: str, field: str, type_suffix: bool,
     )
 
 
+def history_flux_fast(bucket: str, measurement: str, field: str, type_suffix: bool,
+                      start: datetime, stop: datetime, every_s: int) -> str:
+    """Flux query for number signals: sum, count, min and max per window and series.
+
+    The windows are aggregated directly on the stored series (from |> range |>
+    filter |> aggregateWindow), which InfluxDB answers from its storage engine
+    without loading the raw points into memory. history_flux() converts every
+    raw point first (for booleans), which for weeks of data costs gigabytes and
+    minutes. Rows carry _time, _value and agg; series with different tag sets
+    come back separately and are merged by merge_windows().
+    Fails on boolean fields (no sum / min / max for them): use history_flux() then.
+    """
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    window = f'every: {every_s}s, createEmpty: false, timeSrc: "_start"'
+    parts = ",\n".join(
+        f'  src |> aggregateWindow({window}, fn: {fn}) |> toFloat() |> set(key: "agg", value: "{fn}")'
+        for fn in ("sum", "count", "min", "max"))
+    return (
+        f"src = from(bucket: {_flux_str(bucket)})\n"
+        f"  |> range(start: {start.strftime(fmt)}, stop: {stop.strftime(fmt)})\n"
+        f"  |> filter(fn: (r) => r._measurement == {_flux_str(measurement)} and {field_filter(field, type_suffix)})\n"
+        f"union(tables: [\n{parts},\n])\n"
+        f'  |> keep(columns: ["_time", "_value", "agg"])\n'
+    )
+
+
+def merge_windows(rows) -> list[list]:
+    """(time_ms, agg, value) rows of history_flux_fast → [[t_ms, mean, min, max]], by time.
+
+    Several series of one signal (tag sets, type suffixes) are combined per
+    window: sums and counts add up, so the mean is weighted by the number of
+    points, as if all points were in one series.
+    """
+    acc: dict[int, list] = {}          # t → [sum, count, min, max]
+    for t, agg, value in rows:
+        if value is None:
+            continue
+        a = acc.setdefault(t, [0.0, 0.0, None, None])
+        if agg == "sum":
+            a[0] += value
+        elif agg == "count":
+            a[1] += value
+        elif agg == "min":
+            a[2] = value if a[2] is None else min(a[2], value)
+        elif agg == "max":
+            a[3] = value if a[3] is None else max(a[3], value)
+    return [[t, a[0] / a[1], a[2], a[3]] for t, a in sorted(acc.items()) if a[1]]
+
+
+# (target id, measurement, field) of signals the fast query failed for (booleans):
+# they go straight to the query that converts first
+_slow_signals: set[tuple[str, str, str]] = set()
+_HISTORY_PARALLEL = 4          # signals queried at the same time
+
+
 def _influx_targets(state: RuntimeState) -> list:
     return sorted((t for t in state.config.influxdb.targets if t.enabled), key=lambda t: t.priority)
 
@@ -142,32 +197,62 @@ async def history_data(request: Request, state: RuntimeState = Depends(get_state
     except UnresolvedEnvVarError:
         token = resolve_env(target.token)
 
-    results = []
-    error = None
+    errors: list[str] = []
+    limit = asyncio.Semaphore(_HISTORY_PARALLEL)
+
     async with InfluxDBClientAsync(url=target.url, token=token, org=target.org, timeout=30_000) as client:
         query_api = client.query_api()
-        for item in body.get("signals", []):
+
+        async def fast(measurement: str, field: str) -> list[list]:
+            flux = history_flux_fast(target.bucket, measurement, field, target.type_suffix, start, stop, every_s)
+            rows = []
+            for table in await query_api.query(flux, org=target.org):
+                for rec in table.records:
+                    rows.append((int(rec.get_time().timestamp() * 1000), rec.values.get("agg"), rec.get_value()))
+            return merge_windows(rows)
+
+        async def slow(measurement: str, field: str) -> list[list]:
+            flux = history_flux(target.bucket, measurement, field, target.type_suffix, start, stop, every_s)
+            points = []
+            for table in await query_api.query(flux, org=target.org):
+                for rec in table.records:
+                    v = rec.values
+                    if v.get("mean") is not None:
+                        points.append([int(rec.get_time().timestamp() * 1000), v["mean"], v.get("min"), v.get("max")])
+            return points
+
+        async def one(item: dict) -> dict:
             server_id, node_id = item.get("server_id", ""), item.get("node_id", "")
             sub = subs.get((server_id, node_id))
             points: list[list] = []
             if sub is not None:
                 measurement = apply_name_strips(sub.influxdb.measurement, strips.get(server_id, []))
-                flux = history_flux(target.bucket, measurement, sub.influxdb.field_name,
-                                    target.type_suffix, start, stop, every_s)
-                try:
-                    for table in await query_api.query(flux, org=target.org):
-                        for rec in table.records:
-                            v = rec.values
-                            if v.get("mean") is not None:
-                                points.append([int(rec.get_time().timestamp() * 1000),
-                                               v["mean"], v.get("min"), v.get("max")])
-                except Exception as exc:
-                    error = str(exc)[:200]
-                    logger.warning("History query failed for %s: %s", measurement, exc)
-            results.append({"server_id": server_id, "node_id": node_id,
-                            "points": points, "missing": not points})
+                field = sub.influxdb.field_name
+                key = (target.id, measurement, field)
+                async with limit:
+                    try:
+                        if key in _slow_signals:
+                            points = await slow(measurement, field)
+                        else:
+                            try:
+                                points = await fast(measurement, field)
+                            except (asyncio.TimeoutError, OSError):
+                                raise                      # InfluxDB not reachable: no second try
+                            except Exception as exc:
+                                # Booleans have no sum / min / max: convert first, then aggregate
+                                logger.info("History: fast query not usable for %s (%s), using the "
+                                            "converting query", measurement, str(exc)[:120])
+                                points = await slow(measurement, field)
+                                _slow_signals.add(key)
+                    except Exception as exc:
+                        errors.append(str(exc)[:200] or type(exc).__name__)
+                        logger.warning("History query failed for %s: %s", measurement, exc)
+            return {"server_id": server_id, "node_id": node_id, "points": points, "missing": not points}
+
+        # Signals side by side (a few at a time) instead of one after the other
+        results = await asyncio.gather(*(one(item) for item in body.get("signals", [])))
     return JSONResponse({"bucket_seconds": every_s, "target": target.display_name,
-                         "error": error, "signals": results})
+                         "error": errors[0] if errors else None, "signals": list(results)})
 
 
 @router.get("/nodes/{server_id}", response_class=HTMLResponse)
