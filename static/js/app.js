@@ -421,4 +421,8 @@ function localizeTimes(root) {
   });
 }
 localizeTimes();
+// afterSwap, not afterSettle: it runs in the same step as the swap, before the
+// browser paints. Settling comes ~20 ms later, and until then the UTC text
+// (longer, another hour) would show: a visible jump at every refresh.
+document.addEventListener('htmx:afterSwap', () => localizeTimes());
 document.addEventListener('htmx:afterSettle', () => localizeTimes());
