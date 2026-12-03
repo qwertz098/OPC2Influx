@@ -95,7 +95,10 @@
   </div>
   {% endif %}
 
-  <!-- OPC UA browser tree -->
+  <!-- OPC UA browser tree (a Modbus server has no address space to browse:
+       its registers are subscriptions and stand in the list above) -->
+  {% set browse_servers = servers | selectattr("protocol", "equalto", "opcua") | list %}
+  {% if browse_servers or not servers %}
   <div class="card" style="max-height:calc(100vh - 175px);overflow-y:auto;overflow-x:auto;min-width:0">
     <div class="card-header" style="font-size:.85rem;padding:.5rem .75rem">Browse Servers</div>
     <div class="card-body p-0">
@@ -103,7 +106,7 @@
       <p class="p-3 text-muted text-sm">No servers configured. <a href="/config/servers">Configure →</a></p>
       {% else %}
       <ul class="node-tree" style="padding:8px 0;min-width:max-content">
-        {% for srv in servers %}
+        {% for srv in browse_servers %}
         {% set status = server_status.get(srv.id) %}
         {% set connected = status and status.connected %}
         <li class="node node--server">
@@ -132,9 +135,13 @@
         </li>
         {% endfor %}
       </ul>
+      {% if browse_servers | length < servers | length %}
+      <p class="text-muted text-xs" style="padding:0 .75rem .5rem">Modbus registers are in the list above.</p>
+      {% endif %}
       {% endif %}
     </div>
   </div>
+  {% endif %}
 
   </div>
 
