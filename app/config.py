@@ -79,9 +79,14 @@ def _load_yaml(path: Path) -> dict:
         return yaml.safe_load(f) or {}
 
 
+# libyaml writes a large subscriptions.yaml about ten times faster than the pure
+# Python emitter; saving runs on the event loop, where seconds stall all polling
+_YAML_DUMPER = getattr(yaml, "CDumper", yaml.Dumper)
+
+
 def _save_yaml(path: Path, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(yaml.dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    tmp.write_text(yaml.dump(data, Dumper=_YAML_DUMPER, allow_unicode=True, sort_keys=False), encoding="utf-8")
     os.replace(tmp, path)
 
 

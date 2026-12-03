@@ -35,6 +35,8 @@ class SQLiteWriter:
     def __init__(self, target_cfg, state: "RuntimeState") -> None:
         self._cfg = target_cfg
         self._state = state
+        # Settings at creation: the pool restarts the writer when they change
+        self._cfg_snapshot = target_cfg.model_dump()
         self._status = SQLiteTargetStatus()
         self._task: asyncio.Task | None = None
         self._db: aiosqlite.Connection | None = None
@@ -43,6 +45,11 @@ class SQLiteWriter:
     @property
     def status(self) -> SQLiteTargetStatus:
         return self._status
+
+    def config_changed(self, cfg) -> bool:
+        """True when the target was edited or replaced (restore): the open
+        database file and the interval belong to the old settings."""
+        return cfg is not self._cfg or cfg.model_dump() != self._cfg_snapshot
 
     async def start(self) -> None:
         Path(self._cfg.path).parent.mkdir(parents=True, exist_ok=True)
@@ -77,7 +84,7 @@ class SQLiteWriter:
 
     async def _write_loop(self) -> None:
         while True:
-            await asyncio.sleep(self._cfg.write_interval_seconds)
+            await asyncio.sleep(max(1, self._cfg.write_interval_seconds))
             try:
                 await self._snapshot()
             except Exception as exc:
@@ -131,17 +138,26 @@ class SQLiteWriter:
                 await db.execute(
                     f"CREATE INDEX IF NOT EXISTS [idx_{table}_time] ON [{table}](time)"
                 )
-                existing = {row[1] async for row in await db.execute(f"PRAGMA table_info([{table}])")}
+                # lower case: SQLite column names are case-insensitive
+                existing = {row[1].lower() async for row in await db.execute(f"PRAGMA table_info([{table}])")}
                 self._known_columns[table] = existing
+            in_row: set[str] = set()
             for col in list(values):
-                if col in existing:
+                low = col.lower()
+                if low in in_row:
+                    # Two signals whose names differ only in case share one column:
+                    # the first one is kept instead of failing the whole snapshot
+                    del values[col]
+                    continue
+                in_row.add(low)
+                if low in existing:
                     continue
                 if len(existing) >= MAX_COLUMNS:
                     skipped += 1
                     del values[col]
                     continue
                 await db.execute(f"ALTER TABLE [{table}] ADD COLUMN [{col}] TEXT")
-                existing.add(col)
+                existing.add(low)
 
             cols, vals = list(values), list(values.values())
             placeholders = ", ".join(["?"] * (len(cols) + 1))
@@ -191,10 +207,19 @@ class SQLiteWriterPool:
         for tid in list(self._state.sqlite_status):
             if tid not in all_ids:
                 del self._state.sqlite_status[tid]
-        # Start new enabled writers
+        # Start new enabled writers; restart the ones whose settings changed
         for t in self._state.config.sqlite.targets:
+            old = self._writers.get(t.id)
+            if t.enabled and old is not None and old.config_changed(t):
+                await self._writers.pop(t.id).stop()
+                old_status = old.status
+            else:
+                old_status = None
             if t.enabled and t.id not in self._writers:
                 w = SQLiteWriter(t, self._state)
+                if old_status is not None:
+                    w._status = old_status      # counters survive an edit
+                    w._status.last_error = None
                 await w.start()
                 self._writers[t.id] = w
         # Update status of active writers (disabled ones keep their last known status)

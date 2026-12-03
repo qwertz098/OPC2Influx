@@ -58,6 +58,7 @@ class SignalFigures:
     prev_reading: Optional[float] = None
     prev2_reading: Optional[float] = None
     error: str = ""
+    query_failed: bool = False   # the InfluxDB query raised (as opposed to "no data")
 
     @property
     def counter_change(self) -> Optional[float]:
@@ -225,6 +226,7 @@ async def compute(state, report: ReportConfig, period: Period) -> ReportFigures:
                             values[rec.values.get("f")] = (float(rec.get_value()), rec.values.get("_time"))
             except Exception as exc:
                 fig.error = str(exc)[:200]
+                fig.query_failed = True
                 logger.warning("Report query failed for %s: %s", measurement, exc)
                 continue
             _apply(fig, sig, values, (period.end - period.start).total_seconds() / 3600,

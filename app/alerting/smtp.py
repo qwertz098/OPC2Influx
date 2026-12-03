@@ -17,6 +17,7 @@ from app.config import SmtpConfig, effective_smtp
 logger = logging.getLogger(__name__)
 
 COOLDOWN_SECONDS = 300  # suppress duplicate alerts within 5 minutes
+SEND_TIMEOUT = 20       # seconds per SMTP step: an unreachable server must not stall the caller for long
 
 
 class AlertManager:
@@ -35,12 +36,15 @@ class AlertManager:
         self._cfg = smtp_cfg
 
     async def send_alert(self, key: str, subject: str, body: str, html: Optional[str] = None,
-                         attachments: Optional[list[tuple[str, str]]] = None) -> None:
-        """Send an alert email, suppressing duplicates within COOLDOWN_SECONDS.
+                         attachments: Optional[list[tuple[str, str]]] = None,
+                         cooldown: float = COOLDOWN_SECONDS) -> None:
+        """Send an alert email, suppressing duplicates within ``cooldown`` seconds
+        (0: the caller decides itself how often it alerts, e.g. an alarm rule
+        with its own latch / cooldown).
         attachments: (file name, text) pairs, e.g. a CSV file."""
         now = datetime.now(timezone.utc)
         last = self._last_sent.get(key)
-        if last and (now - last) < timedelta(seconds=COOLDOWN_SECONDS):
+        if cooldown > 0 and last and (now - last) < timedelta(seconds=cooldown):
             logger.debug("Alert suppressed (cooldown): %s", key)
             return
 
@@ -108,12 +112,15 @@ class AlertManager:
             msg.attach(part)
 
         import aiosmtplib   # ~14 MB, loaded on the first alert mail
+        # Port 465 speaks TLS from the first byte; everywhere else TLS is STARTTLS
+        implicit_tls = bool(cfg.tls) and cfg.port == 465
         await aiosmtplib.send(
             msg,
             hostname=cfg.host,
             port=cfg.port,
             username=cfg.username or None,
             password=cfg.password or None,
-            use_tls=False,
-            start_tls=cfg.tls,
+            use_tls=implicit_tls,
+            start_tls=bool(cfg.tls) and not implicit_tls,
+            timeout=SEND_TIMEOUT,
         )

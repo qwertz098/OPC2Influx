@@ -202,6 +202,7 @@ class AlarmRuleChecker:
                     key=f"alarm:{rule.id}",
                     subject=f"Alarm: {label}",
                     body=msg,
+                    cooldown=0,   # latch / cooldown of the rule decided already
                 )
 
     async def _history_alarm(self, state: "RuntimeState", rule: "AlarmRuleConfig",
@@ -246,6 +247,7 @@ class AlarmRuleChecker:
                 await state.alert_manager.send_alert(
                     key=f"alarm:{rule_id}", subject=f"Alarm: {label}", body=text, html=html,
                     attachments=[(f"alarm_{t0.astimezone().strftime('%Y%m%d_%H%M%S')}.csv", csv_text)],
+                    cooldown=0,
                 )
         except asyncio.CancelledError:
             raise

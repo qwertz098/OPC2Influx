@@ -157,18 +157,19 @@ async def lifespan(app: FastAPI):
 
     state.watchdog_task = asyncio.create_task(state.watchdog.run(), name="watchdog")
     state.alarm_checker = AlarmRuleChecker()
-    asyncio.create_task(state.alarm_checker.run(state), name="alarm-checker")
+    # asyncio keeps only weak references to tasks: hold them, and cancel them at shutdown
+    _background = [asyncio.create_task(state.alarm_checker.run(state), name="alarm-checker")]
     from app.outputs.modbus_out import ModbusOutputService
     state.modbus_output = ModbusOutputService(state)
     _modbus_out_task = asyncio.create_task(state.modbus_output.run(), name="modbus-output")
     from app.outputs.modbus_write import ModbusWriteService
     state.modbus_writer = ModbusWriteService(state)
     _modbus_write_task = asyncio.create_task(state.modbus_writer.run(), name="modbus-write")
-    asyncio.create_task(StaleValueChecker().run(state), name="stale-watchdog")
+    _background.append(asyncio.create_task(StaleValueChecker().run(state), name="stale-watchdog"))
     from app.reports.scheduler import ReportScheduler
-    asyncio.create_task(ReportScheduler().run(state), name="report-scheduler")
+    _background.append(asyncio.create_task(ReportScheduler().run(state), name="report-scheduler"))
     from app.references.recorder import ReferenceRecorder
-    asyncio.create_task(ReferenceRecorder().run(state), name="reference-recorder")
+    _background.append(asyncio.create_task(ReferenceRecorder().run(state), name="reference-recorder"))
     _scanner = FolderScanner(state)
     state.folder_scanner_task = asyncio.create_task(_scanner.run(), name="folder-scanner")
     state.folder_scanner = _scanner
@@ -177,9 +178,10 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
-    _modbus_out_task.cancel()
-    _modbus_write_task.cancel()
-    await asyncio.gather(_modbus_out_task, _modbus_write_task, return_exceptions=True)
+    _stopping = [_modbus_out_task, _modbus_write_task, *_background]
+    for _task in _stopping:
+        _task.cancel()
+    await asyncio.gather(*_stopping, return_exceptions=True)
     if state.watchdog_task:
         state.watchdog_task.cancel()
     if state.folder_scanner_task:

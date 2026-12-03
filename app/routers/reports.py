@@ -63,8 +63,11 @@ async def save_report(request: Request, state: RuntimeState = Depends(get_state)
         reports.append(report)
         mark_current_as_sent(state, report)   # starts with the next period
     else:
+        newly_on = [k for k in P.PERIODS if fields[k] and not getattr(report, k)]
         for k, v in fields.items():
             setattr(report, k, v)
+        if newly_on:
+            mark_current_as_sent(state, report, newly_on)   # a period switched on starts with the next one
     save_reports(state.config.reports, state.config_dir)
     return JSONResponse({"ok": True, "id": report.id})
 

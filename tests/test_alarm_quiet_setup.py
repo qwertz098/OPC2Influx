@@ -13,7 +13,7 @@ class _Mail:
     def __init__(self):
         self.sent = []
 
-    async def send_alert(self, key, subject, body):
+    async def send_alert(self, key, subject, body, cooldown=None):
         self.sent.append(subject)
 
 

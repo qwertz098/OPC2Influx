@@ -1,4 +1,5 @@
 from __future__ import annotations
+import html
 import io
 import zipfile
 from pathlib import Path
@@ -46,16 +47,40 @@ async def restore_backup(
     state: RuntimeState = Depends(get_state),
     file: UploadFile = File(...),
 ):
-    content = await file.read()
-    buf = io.BytesIO(content)
-    config_dir = Path(state.config_dir)
-    with zipfile.ZipFile(buf, "r") as zf:
-        for name in zf.namelist():
-            if name.endswith(".yaml") and "/" not in name:
-                zf.extract(name, config_dir)
-    # Reload config
+    import os
+    import shutil
+    import tempfile
     from app.config import load_config
+
+    content = await file.read()
+    config_dir = Path(state.config_dir)
+    # Check the backup in a scratch directory first (current files + the ones from
+    # the zip). Only a set that loads cleanly replaces the live configuration: a
+    # damaged backup must not leave files behind that stop the next start.
+    with tempfile.TemporaryDirectory() as tmp_name:
+        tmp = Path(tmp_name)
+        for fname in CONFIG_FILES:
+            if (config_dir / fname).exists():
+                shutil.copy2(config_dir / fname, tmp / fname)
+        try:
+            with zipfile.ZipFile(io.BytesIO(content), "r") as zf:
+                restored = [n for n in zf.namelist() if n in CONFIG_FILES]
+                for name in restored:
+                    (tmp / name).write_bytes(zf.read(name))
+            if not restored:
+                raise ValueError("no configuration files in the archive")
+            load_config(tmp)
+        except Exception as exc:
+            return HTMLResponse(f"Restore failed, nothing was changed: {html.escape(str(exc)[:500])}",
+                                status_code=400)
+        for name in restored:
+            staged = config_dir / (name + ".restore")
+            shutil.copy2(tmp / name, staged)
+            os.replace(staged, config_dir / name)
+    # Reload config
     state.config = load_config(config_dir)
+    if state.alert_manager:
+        state.alert_manager.update_config(state.config.alerts.smtp)
     if state.opcua_manager:
         await state.opcua_manager.reconcile()
     if state.polling_engine:
@@ -64,4 +89,6 @@ async def restore_backup(
         await state.influx_pool.reconcile()
     if state.sqlite_writer_pool:
         await state.sqlite_writer_pool.reconcile()
+    if getattr(state, "modbus_output", None):
+        await state.modbus_output.sync()
     return RedirectResponse("/config/backup/page", status_code=303)

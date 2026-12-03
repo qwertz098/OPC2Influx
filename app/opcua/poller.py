@@ -156,6 +156,8 @@ class PollingEngine:
         active_ids = {s.id for g in groups.values() for s in g}
         for sid in set(self._sub_state) - active_ids:
             del self._sub_state[sid]
+        for sid in set(self._last_values) - active_ids:
+            del self._last_values[sid]
 
     async def _resolve_central_tags(
         self, sub: SubscriptionConfig, mgr: Any, all_tags: dict | None = None
@@ -196,12 +198,15 @@ class PollingEngine:
     async def _poll_group_loop(
         self, server_id: str, interval_ms: int, subs: list[SubscriptionConfig]
     ) -> None:
-        interval = interval_ms / 1000.0
-        node_ids = [s.node_id for s in subs]
+        # At least 50 ms: an interval of 0 would poll as fast as the server answers
+        interval = max(0.05, interval_ms / 1000.0)
 
         while True:
             try:
                 await asyncio.sleep(interval)
+                # Per cycle: a subscription edited in place (Modbus register moved
+                # to another address) is read at its new address without a restart
+                node_ids = [s.node_id for s in subs]
 
                 mgr = self._state.opcua_manager
                 if mgr is None or not mgr.is_connected(server_id):
@@ -235,6 +240,9 @@ class PollingEngine:
         InfluxDB enqueue.
         """
         if value is None:
+            # No current value (bad status, node gone, read error): the old one must
+            # not go on counting as live for alarms, outputs and the SQLite snapshot
+            self._last_values.pop(sub.id, None)
             return
         now = time.monotonic()
 
@@ -257,6 +265,7 @@ class PollingEngine:
         if hasattr(value, 'value') and not isinstance(value, bool):
             value = value.value
         if value is None:
+            self._last_values.pop(sub.id, None)
             return
         # Coerce string values: "true"/"false" → bool, numeric strings → number, others → skip
         if isinstance(value, str):

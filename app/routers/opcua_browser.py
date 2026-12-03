@@ -166,7 +166,6 @@ async def subscribe_folder(request: Request, state: RuntimeState = Depends(get_s
         defaults = srv.polling_defaults if srv else ServerPollingDefaults()
         subscribed_ids = {s.node_id for s in state.config.subscriptions.subscriptions if s.server_id == server_id}
 
-        active_tags = _default_active_tags(state)
         nodes = await _get_all_variables(mgr, server_id, node_id, browse_path)
         for n in nodes:
             if n.node_id in subscribed_ids:
@@ -180,7 +179,8 @@ async def subscribe_folder(request: Request, state: RuntimeState = Depends(get_s
                     interval_ms=defaults.interval_ms, write_mode=defaults.write_mode,
                     threshold=defaults.threshold,
                     heartbeat_interval_seconds=defaults.heartbeat_interval_seconds),
-                active_tags=active_tags,
+                # per subscription: a shared list would switch a tag on every one of them at once
+                active_tags=_default_active_tags(state),
             ))
         save_subscriptions(state.config.subscriptions, state.config_dir)
         if state.polling_engine:
