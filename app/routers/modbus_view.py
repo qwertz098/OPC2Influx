@@ -5,6 +5,7 @@ is open and shown raw. Nothing is recorded; a block is not a subscription.
 """
 from __future__ import annotations
 
+import logging
 import math
 
 from fastapi import APIRouter, Depends, Request
@@ -13,11 +14,12 @@ from fastapi.templating import Jinja2Templates
 
 from app.config import ModbusViewSegment, ServerConfig, save_servers
 from app.dependencies import get_state
-from app.modbus.codec import AREAS, MAX_BITS, MAX_REGISTERS, decode
+from app.modbus.codec import AREAS, MAX_BITS, MAX_REGISTERS, decode, encode
 from app.state import RuntimeState
 
 router = APIRouter(prefix="/config/servers/{server_id}/view")
 templates = Jinja2Templates(directory="templates")
+logger = logging.getLogger(__name__)
 
 FORMATS = {"dec": "Dec", "int": "Dec ±", "hex": "Hex", "bin": "Bin", "float": "Float"}
 MAX_COUNT = 2000            # registers of one block
@@ -201,6 +203,86 @@ async def set_format(server_id: str, seg_id: str, request: Request, state: Runti
         seg.formats.pop(str(address), None)
     save_servers(state.config.servers, state.config_dir)
     return {"formats": seg.formats}
+
+
+WRITABLE = ("holding", "coil")
+
+
+def parse_write(text, area: str, fmt: str, order: str) -> list:
+    """What the user typed for one register → the words (or the coil) to write.
+    The format of the register says how to read the text; 0x… and 0b… always work."""
+    t = str(text if text is not None else "").strip().lower().replace(" ", "").replace("_", "")
+    if t == "":
+        raise ValueError("value: empty")
+    if area == "coil":
+        if t in ("1", "true", "on"):
+            return [True]
+        if t in ("0", "false", "off"):
+            return [False]
+        raise ValueError("value: 0 or 1")
+    try:
+        if fmt == "float" and not t.startswith(("0x", "0b")):
+            v = float(t.replace(",", "."))
+            if not math.isfinite(v):
+                raise ValueError
+            return encode(v, "float32", order)
+        if t.startswith("0x"):
+            n = int(t, 16)
+        elif t.startswith("0b"):
+            n = int(t[2:], 2)
+        elif fmt == "hex":
+            n = int(t.removesuffix("h"), 16)
+        elif fmt == "bin":
+            n = int(t, 2)
+        else:
+            n = int(t)
+    except (ValueError, OverflowError):
+        raise ValueError(f"value: not a number in this format ({text})") from None
+    if not -32768 <= n <= 65535:
+        raise ValueError("value: -32768 … 65535")
+    return [n & 0xFFFF]
+
+
+@router.post("/{seg_id}/write")
+async def write(server_id: str, seg_id: str, request: Request, state: RuntimeState = Depends(get_state)):
+    """Write one register (float: two) or one coil of a block to the device.
+    Answers with the words written and the block read again."""
+    srv = _server(state, server_id)
+    seg = next((s for s in srv.modbus.view_segments if s.id == seg_id), None) if srv else None
+    if seg is None:
+        return JSONResponse({"error": "Block not found"}, status_code=404)
+    if not srv.enabled:
+        return JSONResponse({"error": "The server is disabled: enable it to write"}, status_code=409)
+    if seg.area not in WRITABLE:
+        return JSONResponse({"error": "Only holding registers (0x03) and coils (0x01) can be written"}, status_code=400)
+    # Only the page's own script sends JSON: a form on a foreign website cannot
+    # (the browser would have to ask first, and the app does not allow it)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        return JSONResponse({"error": "Content-Type must be application/json"}, status_code=415)
+    try:
+        data = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "Not JSON"}, status_code=400)
+    if not isinstance(data, dict):
+        return JSONResponse({"error": "Not JSON"}, status_code=400)
+    try:
+        address = _number(data.get("address"), "address", seg.start, seg.start + seg.count - 1)
+        fmt = seg.formats.get(str(address), seg.format)
+        words = parse_write(data.get("value"), seg.area, fmt, srv.modbus.order)
+        if address + len(words) > 65536:
+            raise ValueError("address: the value needs the next register too")
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    mgr = _manager(state)
+    unit = srv.modbus.unit_id if seg.unit_id is None else seg.unit_id
+    try:
+        await mgr.write_raw(srv, unit, seg.area, address, words)
+        logger.warning("Register view: wrote %s to %s %d (unit %d) of '%s' from %s", [int(w) for w in words],
+                       seg.area, address, unit, srv.display_name, request.client.host if request.client else "?")
+    except Exception as exc:
+        logger.warning("Register view: write to %s %d of '%s' failed: %s", seg.area, address, srv.display_name, exc)
+        return JSONResponse({"error": f"Write failed: {str(exc) or type(exc).__name__}"}, status_code=502)
+    return {"written": [int(w) for w in words], "address": address, "data": await read_segment(mgr, srv, seg)}
 
 
 @router.post("/{seg_id}/delete")

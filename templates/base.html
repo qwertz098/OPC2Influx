@@ -17,6 +17,8 @@
     <img src="/static/favicon.svg" alt="" style="width:28px;height:28px;border-radius:5px;flex-shrink:0">
     <span class="navbar-title">OpcUA → InfluxDB</span>
   </div>
+  <span class="nav-current" id="navCurrent"></span>
+  <button type="button" class="nav-toggle" aria-label="Menu" aria-expanded="false">&#9776;</button>
   <div class="navbar-links">
     <a href="/" class="nav-link {% if request.url.path == '/' %}active{% endif %}">Dashboard</a>
     <a href="/browser" class="nav-link {% if request.url.path.startswith('/browser') %}active{% endif %}">Browser</a>
@@ -36,6 +38,7 @@
     <a href="/help" class="nav-link {% if request.url.path == '/help' %}active{% endif %}" style="margin-left:auto" title="Help">?</a>
   </div>
 </nav>
+<script>document.getElementById('navCurrent').textContent = (document.querySelector('.nav-link.active') || {}).textContent || '';</script>
 
 <main class="main-content {% block main_class %}{% endblock %}">
   {% block content %}{% endblock %}

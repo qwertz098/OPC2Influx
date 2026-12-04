@@ -89,3 +89,62 @@ async def test_view_blocks_are_read_live_and_not_recorded(async_client, tmp_conf
         assert len((await c.get(base + "/values")).json()["segments"]) == 1
     finally:
         await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_view_writes_a_value_in_the_format_of_the_register(async_client, tmp_config_dir):
+    bank = RegisterBank()
+    bank.valid = {("holding", a) for a in range(0, 10)} | {("coil", a) for a in range(0, 8)} | {("input", 0)}
+    server = ModbusTcpServer(bank, port=0)
+    await server.start()
+    c = async_client
+    try:
+        r = await c.post("/config/servers", data={"protocol": "modbus", "display_name": "Dev",
+                                                   "mb_host": f"127.0.0.1:{server.port}", "mb_unit_id": "1"},
+                         follow_redirects=False)
+        base = r.headers["location"].replace("/registers", "/view")
+        seg = (await c.post(base, json={"area": "holding", "start": 0, "count": 6, "format": "dec"})).json()["segment"]
+        w = f"{base}/{seg['id']}/write"
+
+        r = await c.post(w, json={"address": 0, "value": "1234"})
+        assert r.json()["written"] == [1234] and r.json()["data"]["values"][0] == 1234
+        assert (await c.post(w, json={"address": 1, "value": "-2"})).json()["data"]["values"][1] == 0xFFFE
+        assert (await c.post(w, json={"address": 1, "value": "0x00ff"})).json()["data"]["values"][1] == 255
+
+        # the register's own format says how the text is read
+        await c.post(f"{base}/{seg['id']}/format", json={"address": 2, "format": "hex"})
+        assert (await c.post(w, json={"address": 2, "value": "1F"})).json()["data"]["values"][2] == 0x1F
+        await c.post(f"{base}/{seg['id']}/format", json={"address": 3, "format": "bin"})
+        assert (await c.post(w, json={"address": 3, "value": "0000 0000 0000 0101"})).json()["data"]["values"][3] == 5
+        await c.post(f"{base}/{seg['id']}/format", json={"address": 4, "format": "float"})
+        r = await c.post(w, json={"address": 4, "value": "21,5"})
+        assert r.json()["written"] == encode(21.5, "float32", "ABCD") and r.json()["data"]["floats"][4] == 21.5
+
+        # wrong input and what cannot be written
+        assert (await c.post(w, json={"address": 0, "value": "70000"})).status_code == 400
+        assert (await c.post(w, json={"address": 0, "value": "abc"})).status_code == 400
+        assert (await c.post(w, json={"address": 9, "value": "1"})).status_code == 400      # outside the block
+
+        coil = (await c.post(base, json={"area": "coil", "start": 0, "count": 8})).json()["segment"]
+        r = await c.post(f"{base}/{coil['id']}/write", json={"address": 3, "value": "1"})
+        assert r.json()["data"]["values"][3] == 1 and bank.coil[3]
+        assert (await c.post(f"{base}/{coil['id']}/write", json={"address": 3, "value": "2"})).status_code == 400
+
+        # a form of a foreign website cannot send JSON as such: refused
+        r = await c.post(w, content='{"address": 0, "value": "7"}', headers={"Content-Type": "text/plain"})
+        assert r.status_code == 415
+        assert (await c.get(base + "/values")).json()["segments"][seg["id"]]["values"][0] == 1234
+
+        # a disabled server is still read here, but not written to
+        sid = base.split("/")[3]
+        await c.post(f"/config/servers/{sid}/toggle")
+        r = await c.post(w, json={"address": 0, "value": "9"})
+        assert r.status_code == 409 and "disabled" in r.json()["error"]
+        assert (await c.get(base + "/values")).json()["segments"][seg["id"]]["values"][0] == 1234
+        await c.post(f"/config/servers/{sid}/toggle")
+
+        ro = (await c.post(base, json={"area": "input", "start": 0, "count": 1})).json()["segment"]
+        r = await c.post(f"{base}/{ro['id']}/write", json={"address": 0, "value": "1"})
+        assert r.status_code == 400 and "Only holding" in r.json()["error"]
+    finally:
+        await server.stop()
