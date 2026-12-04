@@ -269,6 +269,16 @@ async def test_register_routes(async_client, tmp_config_dir):
     r = await c.post(f"{base}/{rid}/toggle", json={"enabled": True})
     assert r.json() == {"enabled": True}
 
+    # the text export is what Paste list takes
+    text = (await c.get(base + "/export.txt")).text
+    assert text.splitlines()[0] == "name;area;address;type;order;bit;scale;offset;unit_id;interval_ms;enabled;measurement"
+    plan = (await c.post(base + "/paste/preview", json={"text": text, "modicon": False})).json()
+    assert len(plan["rows"]) == 5 and not [x for x in plan["rows"] if x.get("error")]
+    # interval of all, then of one
+    assert (await c.post(base + "/interval", json={"interval_ms": 5000})).json()["changed"] == 5
+    assert (await c.post(base + "/interval", json={"interval_ms": 100, "ids": [rid]})).json() == {"changed": 1}
+    assert (await c.post(base + "/interval", json={"interval_ms": 1})).status_code == 400
+
     r = await c.get(base + "/export.csv")
     lines = r.text.strip().splitlines()
     assert lines[0].startswith("name,area,address,type") and len(lines) == 6
@@ -352,3 +362,15 @@ def test_write_function_is_read_from_the_server_form():
     assert new.write_function == "multiple"
     _url, kept = _modbus_settings({"mb_host": "10.0.0.5", "mb_port": "502", "mb_write_function": "bogus"}, new)
     assert kept.write_function == "multiple"
+
+
+@pytest.mark.asyncio
+async def test_delete_all_registers_of_a_server_or_only_some(async_client):
+    c = async_client
+    r = await c.post("/config/servers", data={"protocol": "modbus", "display_name": "Dev", "mb_host": "10.0.0.9"},
+                     follow_redirects=False)
+    base = r.headers["location"]
+    ids = [(await c.post(base, json={"name": f"R{i}", "area": "holding", "address": str(i)})).json()["id"] for i in range(4)]
+    assert (await c.post(base + "/delete-all", json={"ids": ids[:1]})).json() == {"deleted": 1}
+    assert (await c.post(base + "/delete-all", json={})).json() == {"deleted": 3}
+    assert "No registers yet" in (await c.get(base)).text

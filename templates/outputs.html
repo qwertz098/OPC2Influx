@@ -627,6 +627,7 @@ async function refresh() {
       cell.innerHTML = v.error ? `<span class="text-xs" style="color:var(--bad)">${esc(v.error)}</span>` : esc(val);
       cell.title = v.at ? 'last written ' + new Date(v.at).toLocaleString() + (v.error ? '\n' + v.error : '') : (v.error || 'not written yet');
     });
+    if (window.keepWidths) keepWidths(document.querySelectorAll('#ptRows .pt-val, #wrRows .wr-val'));
   } catch {}
 }
 (function () { let t = null; try { t = sessionStorage.getItem('outputs_msg'); sessionStorage.removeItem('outputs_msg'); } catch {} if (t) msg(t); })();

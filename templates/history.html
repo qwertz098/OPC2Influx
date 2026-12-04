@@ -742,6 +742,7 @@ function updateLegendValues() {
     const rng = document.querySelector(`[data-legend-range="${CSS.escape(key)}"]`);
     if (!val || !rng) continue;
     val.textContent = st ? fmtVal(st.last) : '—';
+    if (window.keepWidths) keepWidths([val]);
     rng.textContent = st ? `min ${fmtVal(st.min)} · max ${fmtVal(st.max)}` : (range ? 'no data' : '');
   }
 }

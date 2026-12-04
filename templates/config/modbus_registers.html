@@ -22,10 +22,20 @@
     <span class="actions" style="margin-left:auto">
       <button type="button" class="btn btn-tool btn-xs" onclick="mbAll(true)" title="Read all (shown) registers">All on</button>
       <button type="button" class="btn btn-tool btn-xs" onclick="mbAll(false)" title="Read none of the (shown) registers">All off</button>
+      <select class="select select-sm" id="mbIntervalAll" style="width:auto" onchange="mbIntervalAll(this)"
+              title="Polling interval of all (shown) registers">
+        <option value="">Interval…</option>
+        {% for ms, lbl in [(100,"100 ms"),(500,"500 ms"),(1000,"1 s"),(5000,"5 s"),(10000,"10 s"),(60000,"1 min"),(300000,"5 min"),(600000,"10 min")] %}
+        <option value="{{ ms }}">{{ lbl }}</option>
+        {% endfor %}
+      </select>
       <a class="btn btn-tool btn-xs" href="/config/servers/{{ srv.id }}/registers/export.csv">Export CSV</a>
+      <a class="btn btn-tool btn-xs" href="/config/servers/{{ srv.id }}/registers/export.txt"
+         title="The list as semicolon-separated text: edit it and put it back with Paste list">Export text</a>
       <button type="button" class="btn btn-tool btn-xs" onclick="document.getElementById('mbImport').click()">Import CSV</button>
       <button type="button" class="btn btn-tool btn-xs" onclick="mbPasteOpen()" title="Paste a register table, e.g. from an AI or a spreadsheet">Paste list</button>
       <input type="file" id="mbImport" accept=".csv,text/csv" hidden onchange="mbImportCsv(this)">
+      <button type="button" class="btn btn-danger btn-xs" onclick="mbDeleteAll()" title="Delete all (shown) registers">Delete all</button>
       <button type="button" class="btn btn-primary btn-xs" onclick="mbEdit(null)">+ Register</button>
     </span>
   </div>
@@ -208,6 +218,30 @@ async function mbToggle(cb) {
   if (!r.ok) { cb.checked = !cb.checked; mbShowMsg('Saving failed', true); return; }
   tr.classList.toggle('opacity-50', !cb.checked);
   mbCount();
+}
+// The registers a bulk action applies to: those shown by the filter, or all
+function mbTargets() {
+  const vis = mbVisible(), all = document.querySelectorAll('#mbRows tr[data-id]').length;
+  const filtered = vis.length < all;
+  return {count: vis.length, ids: filtered ? vis.map(tr => tr.dataset.id) : [],
+          what: filtered ? `the ${vis.length} shown registers` : `all ${all} registers`};
+}
+async function mbBulk(path, body) {
+  const r = await fetch(`${MB_URL}/${path}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { mbShowMsg(d.error || 'Saving failed', true); return null; }
+  return d;
+}
+async function mbIntervalAll(sel) {
+  const ms = sel.value, label = sel.options[sel.selectedIndex].text, t = mbTargets();
+  sel.value = '';
+  if (!ms || !t.count || !confirm(`Read ${t.what} every ${label}?`)) return;
+  if (await mbBulk('interval', {interval_ms: +ms, ids: t.ids})) location.reload();
+}
+async function mbDeleteAll() {
+  const t = mbTargets();
+  if (!t.count || !confirm(`Delete ${t.what} of this server?\n\nThis cannot be undone. Export them first if you may need them again. Data already in InfluxDB stays.`)) return;
+  if (await mbBulk('delete-all', {ids: t.ids})) location.reload();
 }
 async function mbAll(on) {
   const vis = mbVisible(), all = document.querySelectorAll('#mbRows tr[data-id]').length;
@@ -432,6 +466,7 @@ async function mbRefresh() {
       else if (v.value === null || v.value === undefined || !on) { cell.innerHTML = '<span class="text-muted">—</span>'; cell.title = on ? '' : 'Off'; }
       else { cell.textContent = typeof v.value === 'boolean' ? (v.value ? 'true' : 'false') : v.value; cell.title = ''; }
     });
+    if (window.keepWidths) keepWidths(document.querySelectorAll('#mbRows .mb-val'));
   } catch {}
 }
 mbCount();

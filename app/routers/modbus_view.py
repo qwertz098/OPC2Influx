@@ -60,6 +60,9 @@ def _fill(seg: ModbusViewSegment, data: dict) -> None:
     if "unit_id" in data:
         text = str(data["unit_id"] if data["unit_id"] is not None else "").strip()
         seg.unit_id = _number(text, "unit id", 0, 255) if text else None
+    if "every_ms" in data:
+        text = str(data["every_ms"] if data["every_ms"] is not None else "").strip()
+        seg.every_ms = _number(text, "read rate (ms)", 200, 600_000) if text else None
     # formats of single registers that left the block go with them
     inside = range(seg.start, seg.start + seg.count)
     seg.formats = {a: f for a, f in seg.formats.items() if a.isdigit() and int(a) in inside and f in FORMATS}
@@ -138,14 +141,18 @@ async def set_base(server_id: str, request: Request, state: RuntimeState = Depen
 
 
 @router.get("/values")
-async def values(server_id: str, state: RuntimeState = Depends(get_state)):
+async def values(server_id: str, ids: str = "", state: RuntimeState = Depends(get_state)):
+    """Current values of all blocks, or of those named in ids (comma separated):
+    blocks can have their own read rate."""
     srv = _server(state, server_id)
     if srv is None:
         return JSONResponse({"error": "Server not found"}, status_code=404)
     mgr = _manager(state)
     status = state.server_status.get(srv.id)
+    only = {i for i in ids.split(",") if i}
     return {"connected": bool(status and status.connected),
-            "segments": {seg.id: await read_segment(mgr, srv, seg) for seg in srv.modbus.view_segments}}
+            "segments": {seg.id: await read_segment(mgr, srv, seg) for seg in srv.modbus.view_segments
+                         if not only or seg.id in only}}
 
 
 @router.post("")

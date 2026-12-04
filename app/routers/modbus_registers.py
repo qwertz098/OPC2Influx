@@ -256,6 +256,37 @@ async def set_all(server_id: str, request: Request, state: RuntimeState = Depend
     return {"changed": n}
 
 
+@router.post("/interval")
+async def set_interval(server_id: str, request: Request, state: RuntimeState = Depends(get_state)):
+    """Polling interval of every register of the server, or only of the given ids."""
+    data = await request.json()
+    try:
+        ms = int(data.get("interval_ms"))
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "interval: not a number"}, status_code=400)
+    if not 50 <= ms <= 86_400_000:
+        return JSONResponse({"error": "interval: 50 ms … 1 day"}, status_code=400)
+    ids = set(data.get("ids") or [])
+    n = 0
+    for r in _registers(state, server_id):
+        if (not ids or r.id in ids) and r.polling.interval_ms != ms:
+            r.polling.interval_ms = ms
+            n += 1
+    await _apply(state)
+    return {"changed": n}
+
+
+@router.post("/delete-all")
+async def delete_all(server_id: str, request: Request, state: RuntimeState = Depends(get_state)):
+    """Delete every register of the server, or only the given ids."""
+    ids = set((await request.json()).get("ids") or [])
+    gone = {r.id for r in _registers(state, server_id) if not ids or r.id in ids}
+    subs = state.config.subscriptions.subscriptions
+    state.config.subscriptions.subscriptions = [s for s in subs if s.id not in gone]
+    await _apply(state)
+    return {"deleted": len(gone)}
+
+
 @router.post("/{reg_id}/delete")
 async def delete(server_id: str, reg_id: str, state: RuntimeState = Depends(get_state)):
     subs = state.config.subscriptions.subscriptions
@@ -265,12 +296,16 @@ async def delete(server_id: str, reg_id: str, state: RuntimeState = Depends(get_
 
 
 @router.get("/export.csv")
-async def export_csv(server_id: str, state: RuntimeState = Depends(get_state)):
+@router.get("/export.txt")
+async def export_csv(server_id: str, request: Request, state: RuntimeState = Depends(get_state)):
+    """The register list as a CSV file, or (.txt) as semicolon-separated text:
+    the format of "Paste list", so it can be edited and put back in."""
     srv = _server(state, server_id)
     if srv is None:
         return Response("Server not found", status_code=404)
+    as_text = request.url.path.endswith(".txt")
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = csv.writer(buf, delimiter=";", lineterminator="\n") if as_text else csv.writer(buf)
     w.writerow(CSV_COLUMNS)
     for r in _registers(state, server_id):
         m = r.modbus
@@ -279,6 +314,9 @@ async def export_csv(server_id: str, state: RuntimeState = Depends(get_state)):
                     r.polling.interval_ms, 1 if r.enabled else 0,
                     "" if r.influxdb.measurement == r.display_name else r.influxdb.measurement])
     fname = re.sub(r"[^A-Za-z0-9_.-]+", "_", srv.display_name).strip("_") or "modbus"
+    if as_text:
+        return Response(buf.getvalue(), media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}_registers.txt"'})
     return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{fname}_registers.csv"'})
 

@@ -655,6 +655,7 @@ function updateLegendValues() {
     const buf  = buffers.get(key) || [];
     const last = buf.length ? buf[buf.length - 1].v : null;
     span.textContent = fmtVal(last);
+    if (window.keepWidths) keepWidths([span]);
   }
 }
 
