@@ -38,6 +38,20 @@
     <label class="form-label" title="Unused registers between two configured ones that are read along to save a request">Max. gap</label>
     <input class="input" type="number" name="mb_max_gap" value="{{ mb.max_gap if mb else 10 }}" min="0" max="100">
   </div>
+  {% if reconnect is defined %}
+  <div class="form-group" style="flex:0 0 170px">
+    <label class="form-label" title="Seconds between two attempts to reach the device again after the connection was lost">Reconnect interval (s)</label>
+    <input class="input" type="number" name="reconnect_interval" value="{{ reconnect }}" min="1">
+  </div>
+  {% endif %}
+  <div class="form-group" style="flex:0 0 190px">
+    <label class="form-label" title="How the register editor and the Register view count addresses. From 0: protocol addresses as sent on the wire. From 1: the first register is 1, as many device manuals count. Only display and input change; lists for import / export stay 0-based.">Addresses count from</label>
+    {% set _b = mb.address_base if mb else 0 %}
+    <select class="select" name="mb_address_base">
+      <option value="0" {% if _b == 0 %}selected{% endif %}>0 (protocol)</option>
+      <option value="1" {% if _b == 1 %}selected{% endif %}>1</option>
+    </select>
+  </div>
   <div class="form-group" style="flex:0 0 300px">
     <label class="form-label" title="Function code the app uses when it writes to this device (Outputs). Reading is set per register by its area: coil 0x01, discrete input 0x02, holding register 0x03, input register 0x04. Some devices accept only 0x10, others only 0x06.">Write function</label>
     {% set _w = mb.write_function if mb else 'auto' %}

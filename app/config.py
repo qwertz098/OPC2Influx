@@ -115,6 +115,19 @@ class ServerStaticTag(BaseModel):
     value: str
 
 
+class ModbusViewSegment(BaseModel):
+    """A block of registers shown on the server's Register view (commissioning):
+    read while the page is open, never recorded."""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    name: str = ""
+    area: Literal["coil", "discrete", "input", "holding"] = "holding"
+    start: int = 0                   # protocol address, 0-based
+    count: int = 10
+    format: Literal["dec", "int", "hex", "bin", "float"] = "dec"   # default of the block
+    formats: dict[str, str] = {}     # address → format, where a register differs
+    unit_id: Optional[int] = None    # None = server default
+
+
 class ModbusServerSettings(BaseModel):
     """Modbus TCP connection (ServerConfig.protocol == "modbus"; endpoint_url = modbus-tcp://host:port)."""
     unit_id: int = 1                 # default unit / slave id of the registers
@@ -126,6 +139,10 @@ class ModbusServerSettings(BaseModel):
     # for one value and 0x10 / 0x0F for several, "multiple" = always 0x10 / 0x0F,
     # "single" = always 0x06 / 0x05 (one request per register / coil)
     write_function: Literal["auto", "single", "multiple"] = "auto"
+    view_segments: list[ModbusViewSegment] = []   # Register view, see ModbusViewSegment
+    # How the pages count addresses: 0 = protocol addresses, 1 = first register is 1
+    # (as many manuals do). Display and input only: stored addresses stay 0-based.
+    address_base: Literal[0, 1] = 0
 
 
 class ServerConfig(BaseModel):

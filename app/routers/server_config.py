@@ -39,6 +39,8 @@ def _modbus_settings(form, old: ModbusServerSettings | None = None) -> tuple[str
         max_registers=_int(form, "mb_max_registers", old.max_registers, 1, 125),
         max_gap=_int(form, "mb_max_gap", old.max_gap, 0, 100),
         write_function=write_function if write_function in ("auto", "single", "multiple") else old.write_function,
+        view_segments=old.view_segments,
+        address_base=1 if str(form.get("mb_address_base", old.address_base)) == "1" else 0,
     )
 
 

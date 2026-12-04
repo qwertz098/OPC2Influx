@@ -15,7 +15,7 @@
         {% endif %}
       </div>
       {% if srv.protocol == 'modbus' %}
-      {% with mb = srv.modbus, url = srv.endpoint_url %}{% include "partials/modbus_server_fields.html" %}{% endwith %}
+      {% with mb = srv.modbus, url = srv.endpoint_url, reconnect = srv.reconnect_interval_seconds %}{% include "partials/modbus_server_fields.html" %}{% endwith %}
       {% else %}
       <div class="form-row">
         <div class="form-group">
@@ -82,11 +82,13 @@
       </div>
       {% endif %}
       <div class="form-row">
+        {% if srv.protocol != "modbus" %}{# Modbus: in the row of the connection fields above #}
         <div class="form-group" style="max-width:200px">
           <label class="form-label">Reconnect Interval (s)</label>
           <input class="input input-sm" type="number" name="reconnect_interval"
                  value="{{ srv.reconnect_interval_seconds }}" min="1">
         </div>
+        {% endif %}
         <div class="form-group" style="flex-direction:column;align-self:flex-end;padding-bottom:6px">
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:.85rem">
             <input type="checkbox" name="bool_as_int" value="1"

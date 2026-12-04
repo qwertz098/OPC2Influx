@@ -367,6 +367,9 @@ Besides OPC UA, the app reads Modbus TCP devices. A device is added on the **Ser
 - **Byte / word order** — default order of 32/64-bit values: `ABCD` (big-endian), `CDAB` (word swap), `BADC` (byte swap) or `DCBA` (little-endian)
 - **Max. registers / read** (125 by protocol; some devices accept fewer) and **Max. gap** — registers that lie close together are read in one request, reading up to this many unused registers along
 - **Write function** — function code used when the app writes to the device (Outputs): automatic (`0x06` for one register, `0x10` for several; coils `0x05` / `0x0F`), always `0x10` / `0x0F`, or always `0x06` / `0x05` with one request per register. Reading is set per register by its area: coil `0x01`, discrete input `0x02`, holding register `0x03`, input register `0x04`
+- **Addresses count from** `0` (protocol addresses) or `1` (the first register is 1, as many manuals count). It changes how the register editor and the Register view show and take addresses; stored addresses and import / export lists stay 0-based
+- **Register view** (button **View** in the server row) — for commissioning a device: add blocks of registers by mode (coil `0x01`, discrete input `0x02`, holding `0x03`, input `0x04`), start and length, with a default format (Dec, Dec ±, Hex, Bin, Float). Mode, start and length apply as soon as they are changed, ◀ ▶ step to the neighbouring block, and each register can get its own format. The blocks are read only while the page is open and are **not recorded**: they are no subscriptions and write nothing to InfluxDB. Values that change are highlighted
+- A **new register** on the Registers page is set up inactive: tick its box (or **All on**) to record it
 
 ### Registers
 

@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+{% block title %}Opc2Influx{% endblock %}
+{% block main_class %}main-wide{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1>Register view · {{ srv.display_name }}</h1>
+  <span class="badge {% if status and status.connected %}badge-ok{% else %}badge-error{% endif %}" id="mvConn">
+    {{ 'Connected' if (status and status.connected) else 'Disconnected' }}</span>
+  <span class="mono text-sm text-muted">{{ srv.endpoint_url }} · unit {{ srv.modbus.unit_id }} · {{ srv.modbus.order }}</span>
+  <span class="actions" style="margin-left:auto">
+    <a class="btn btn-ghost btn-sm" href="/config/servers/{{ srv.id }}/registers">Registers</a>
+    <a class="btn btn-ghost btn-sm" href="/config/servers">← Servers</a>
+  </span>
+</div>
+
+<div class="card mb-3">
+  <div class="card-body" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px">
+    <button type="button" class="btn btn-primary btn-xs" onclick="mvAdd()">+ Block</button>
+    <button type="button" class="btn btn-tool btn-xs" id="mvPause" onclick="mvTogglePause()">⏸ Pause</button>
+    <label class="text-sm text-muted">Read every
+      <select class="select select-sm" id="mvEvery" style="width:auto" onchange="mvKick()">
+        <option value="500">0.5 s</option><option value="1000" selected>1 s</option>
+        <option value="2000">2 s</option><option value="5000">5 s</option>
+      </select></label>
+    <label class="text-sm text-muted" title="From 0: protocol addresses. From 1: the first register is 1, as many manuals count. Server setting, also used by the register editor.">Addresses from
+      <select class="select select-sm" id="mvBase" style="width:auto" onchange="mvSetBase(this.value)">
+        <option value="0" {% if srv.modbus.address_base == 0 %}selected{% endif %}>0</option>
+        <option value="1" {% if srv.modbus.address_base == 1 %}selected{% endif %}>1</option>
+      </select></label>
+    <span class="text-sm text-muted" id="mvState"></span>
+    <span class="text-xs text-muted" style="margin-left:auto;max-width:640px">
+      For commissioning: the blocks are read only while this page is open and are <strong>not recorded</strong>
+      (no subscription, nothing in InfluxDB). Area, start and length apply as soon as you change them.
+      Float is the register together with the next one ({{ srv.modbus.order }}).</span>
+  </div>
+</div>
+
+<div id="mvBlocks"></div>
+<p id="mvEmpty" class="text-muted text-sm" hidden>No blocks yet: <strong>+ Block</strong> adds one, e.g. holding registers 0 – 9.</p>
+
+<script>
+const MV_BASE = '/config/servers/{{ srv.id }}/view';
+const MV_AREAS = {{ areas | tojson }};          // area → [function, bits, label]
+const MV_FORMATS = {{ formats | tojson }};
+let mvSegs = {{ segments | tojson }};
+let mvBase = {{ srv.modbus.address_base }};       // addresses shown and typed count from 0 or 1
+let mvData = {};                                // block id → {values, floats, errors}
+let mvLast = {};                                // block id → values of the read before (to mark changes)
+let mvPaused = false, mvTimer = null, mvBusy = false;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+function mvFormat(seg, i, d) {
+  const v = d.values ? d.values[i] : null;
+  if (v === null || v === undefined) return '—';
+  if (seg.bits) return v ? '1' : '0';
+  const f = seg.formats[String(seg.start + i)] || seg.format;
+  if (f === 'hex') return '0x' + v.toString(16).toUpperCase().padStart(4, '0');
+  if (f === 'bin') return v.toString(2).padStart(16, '0').replace(/(.{4})(?=.)/g, '$1 ');
+  if (f === 'int') return String(v > 32767 ? v - 65536 : v);
+  if (f === 'float') {
+    const x = d.floats ? d.floats[i] : null;
+    if (x === null || x === undefined) return '—';
+    return typeof x === 'number' ? String(parseFloat(x.toPrecision(7))) : x;
+  }
+  return String(v);
+}
+
+function mvOptions(map, selected) {
+  return Object.entries(map).map(([k, t]) => `<option value="${k}" ${k === selected ? 'selected' : ''}>${esc(t)}</option>`).join('');
+}
+
+// Whole block: header with the live fields, one row per register
+function mvBlockHtml(seg) {
+  const areas = Object.fromEntries(Object.entries(MV_AREAS).map(([a, info]) => [a, info[2]]));
+  let rows = '';
+  for (let i = 0; i < seg.count; i++) {
+    const a = seg.start + i, own = seg.formats[String(a)], shown = a + mvBase;
+    rows += `<div class="mv-row" data-i="${i}">
+      <span class="mv-addr" title="Protocol address ${a} (0-based)">${shown}</span>
+      <span class="mv-hexaddr">${shown.toString(16).toUpperCase().padStart(4, '0')}h</span>
+      <span class="mv-val mono">—</span>
+      ${seg.bits ? '' : `<select class="mv-fmt ${own ? 'mv-own' : ''}" title="Format of this register" onchange="mvSetFormat('${seg.id}', ${a}, this)">
+        <option value="">${esc(MV_FORMATS[seg.format])} ·</option>${mvOptions(MV_FORMATS, own || '')}</select>`}
+    </div>`;
+  }
+  return `<div class="card-header mv-head">
+      <input class="input input-sm" style="max-width:170px" placeholder="Name (optional)" value="${esc(seg.name)}"
+             onchange="mvChange('${seg.id}', {name: this.value})">
+      <label>Mode <select class="select select-sm" style="width:auto;max-width:none" onchange="mvChange('${seg.id}', {area: this.value})">${mvOptions(areas, seg.area)}</select></label>
+      <label title="First address; 0x… for hex">Start <input class="input input-sm mono" style="width:90px" value="${seg.start + mvBase}"
+             onchange="mvStart('${seg.id}', this.value)"></label>
+      <label title="Number of registers, 1 … {{ max_count }}">Length <input class="input input-sm mono" type="number" min="1" max="{{ max_count }}" style="width:80px" value="${seg.count}"
+             onchange="mvChange('${seg.id}', {count: this.value})"></label>
+      ${seg.bits ? '' : `<label title="Format of all registers of the block that have no own one">Format
+        <select class="select select-sm" style="width:auto" onchange="mvChange('${seg.id}', {format: this.value})">${mvOptions(MV_FORMATS, seg.format)}</select></label>`}
+      <label title="Unit / slave id; empty = the server's ({{ srv.modbus.unit_id }})">Unit <input class="input input-sm mono" style="width:60px"
+             value="${seg.unit_id === null ? '' : seg.unit_id}" placeholder="{{ srv.modbus.unit_id }}" onchange="mvChange('${seg.id}', {unit_id: this.value})"></label>
+      <span class="mv-step">
+        <button type="button" class="btn btn-tool btn-xs" title="Previous block of the same length" onclick="mvShift('${seg.id}', -1)">◀</button>
+        <button type="button" class="btn btn-tool btn-xs" title="Next block of the same length" onclick="mvShift('${seg.id}', 1)">▶</button>
+      </span>
+      <span class="text-xs text-muted mono">${seg.start + mvBase} – ${seg.start + seg.count - 1 + mvBase}</span>
+      <button type="button" class="btn btn-danger btn-xs" style="margin-left:auto" onclick="mvDelete('${seg.id}')">Remove</button>
+    </div>
+    <div class="mv-msg text-sm" hidden></div>
+    <div class="mv-grid">${rows}</div>`;
+}
+
+function mvRender() {
+  const box = $('mvBlocks');
+  box.innerHTML = '';
+  for (const seg of mvSegs) {
+    const card = document.createElement('div');
+    card.className = 'card mb-3';
+    card.id = 'mv-' + seg.id;
+    card.innerHTML = mvBlockHtml(seg);
+    box.appendChild(card);
+    mvPaint(seg, false);
+  }
+  $('mvEmpty').hidden = mvSegs.length > 0;
+}
+
+// Values of one block into its rows; mark = highlight what changed since the read before
+function mvPaint(seg, mark) {
+  const card = $('mv-' + seg.id), d = mvData[seg.id];
+  if (!card || !d) return;
+  const before = mvLast[seg.id];
+  card.querySelectorAll('.mv-row').forEach(row => {
+    const i = +row.dataset.i, cell = row.querySelector('.mv-val');
+    const text = mvFormat(seg, i, d);
+    if (cell.textContent !== text) cell.textContent = text;
+    if (mark && before && before[i] !== undefined && before[i] !== null && before[i] !== d.values[i]) {
+      cell.classList.remove('mv-changed');
+      void cell.offsetWidth;                       // restart the highlight
+      cell.classList.add('mv-changed');
+    }
+  });
+  const msg = card.querySelector('.mv-msg');
+  const errs = (d.errors || []).map(e => `${e.start + mvBase} – ${e.start + e.count - 1 + mvBase}: ${e.error}`);
+  msg.hidden = !errs.length;
+  msg.textContent = errs.join(' · ');
+  mvLast[seg.id] = d.values;
+}
+
+async function mvPost(path, body) {
+  const r = await fetch(MV_BASE + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+  return d;
+}
+
+function mvBlockError(id, text) {
+  const msg = document.querySelector('#mv-' + id + ' .mv-msg');
+  if (msg) { msg.hidden = false; msg.textContent = text; }
+}
+
+// A field of the block header changed: save, read at once, draw the block anew
+async function mvChange(id, patch) {
+  try {
+    const d = await mvPost('', {id, ...patch});
+    const i = mvSegs.findIndex(s => s.id === id);
+    mvSegs[i] = d.segment;
+    mvData[id] = d.data;
+    delete mvLast[id];
+    const card = $('mv-' + id);
+    card.innerHTML = mvBlockHtml(d.segment);
+    mvPaint(d.segment, false);
+  } catch (e) {
+    mvBlockError(id, e.message);
+  }
+}
+
+// Start as typed (decimal or 0x…), counted from mvBase
+function mvStart(id, text) {
+  const t = String(text).trim().toLowerCase();
+  const n = t.startsWith('0x') ? parseInt(t, 16) : Number(t);
+  if (t === '' || !Number.isInteger(n)) { mvBlockError(id, 'start: not a number (' + text + ')'); return; }
+  if (n - mvBase < 0 || n - mvBase > 65535) { mvBlockError(id, `start: ${mvBase} … ${65535 + mvBase}`); return; }
+  mvChange(id, {start: n - mvBase});
+}
+
+async function mvSetBase(value) {
+  try {
+    mvBase = (await mvPost('/base', {base: value})).base;
+    mvRender();
+  } catch (e) {
+    $('mvState').textContent = e.message;
+  }
+}
+
+function mvShift(id, dir) {
+  const seg = mvSegs.find(s => s.id === id);
+  const start = Math.max(0, Math.min(65536 - seg.count, seg.start + dir * seg.count));
+  if (start !== seg.start) mvChange(id, {start});
+}
+
+async function mvAdd() {
+  const last = mvSegs[mvSegs.length - 1];
+  const body = last ? {area: last.area, start: Math.min(65535, last.start + last.count), count: last.count, format: last.format,
+                       unit_id: last.unit_id === null ? '' : last.unit_id}
+                    : {area: 'holding', start: 0, count: 10, format: 'dec'};
+  if (body.start + body.count > 65536) body.count = 65536 - body.start;
+  try {
+    const d = await mvPost('', body);
+    mvSegs.push(d.segment);
+    mvData[d.segment.id] = d.data;
+    mvRender();
+    $('mv-' + d.segment.id).scrollIntoView({block: 'nearest'});
+  } catch (e) {
+    $('mvState').textContent = e.message;
+  }
+}
+
+async function mvDelete(id) {
+  await mvPost('/' + id + '/delete', {});
+  mvSegs = mvSegs.filter(s => s.id !== id);
+  delete mvData[id];
+  mvRender();
+}
+
+async function mvSetFormat(id, address, sel) {
+  const seg = mvSegs.find(s => s.id === id);
+  try {
+    seg.formats = (await mvPost('/' + id + '/format', {address, format: sel.value})).formats;
+    sel.classList.toggle('mv-own', !!seg.formats[String(address)]);
+    mvPaint(seg, false);
+  } catch (e) {
+    mvBlockError(id, e.message);
+  }
+}
+
+async function mvTick() {
+  if (mvPaused || mvBusy || !mvSegs.length) return;
+  mvBusy = true;
+  try {
+    const r = await fetch(MV_BASE + '/values');
+    const d = await r.json();
+    const conn = $('mvConn');
+    conn.textContent = d.connected ? 'Connected' : 'Disconnected';
+    conn.className = 'badge ' + (d.connected ? 'badge-ok' : 'badge-error');
+    for (const seg of mvSegs) {
+      if (!d.segments[seg.id]) continue;
+      mvData[seg.id] = d.segments[seg.id];
+      mvPaint(seg, true);
+    }
+    $('mvState').textContent = 'Last read ' + new Date().toLocaleTimeString();
+  } catch (e) {
+    $('mvState').textContent = 'No answer from the app';
+  } finally {
+    mvBusy = false;
+  }
+}
+
+function mvKick() {
+  clearTimeout(mvTimer);
+  const loop = async () => { await mvTick(); mvTimer = setTimeout(loop, +$('mvEvery').value); };
+  loop();
+}
+
+function mvTogglePause() {
+  mvPaused = !mvPaused;
+  $('mvPause').textContent = mvPaused ? '▶ Resume' : '⏸ Pause';
+  if (mvPaused) $('mvState').textContent = 'Paused';
+}
+
+mvRender();
+mvKick();
+</script>
+{% endblock %}
