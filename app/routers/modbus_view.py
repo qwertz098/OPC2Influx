@@ -90,8 +90,10 @@ async def read_segment(mgr, srv: ServerConfig, seg: ModbusViewSegment) -> dict:
     fc, bits, _label = AREAS[seg.area]
     unit = srv.modbus.unit_id if seg.unit_id is None else seg.unit_id
     step = MAX_BITS if bits else max(1, min(srv.modbus.max_registers, MAX_REGISTERS))
-    # float needs the register after the last one of the block
-    want = seg.count if bits or seg.start + seg.count >= 65536 else seg.count + 1
+    # float needs the register after the last one of the block: one more request,
+    # so only if the last register is shown as float
+    last_float = seg.formats.get(str(seg.start + seg.count - 1), seg.format) == "float"
+    want = seg.count + 1 if last_float and not bits and seg.start + seg.count < 65536 else seg.count
     values: list = [None] * want
     errors = []
     for off in range(0, seg.count, step):

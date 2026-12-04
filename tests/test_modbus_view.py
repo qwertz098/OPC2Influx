@@ -148,3 +148,28 @@ async def test_view_writes_a_value_in_the_format_of_the_register(async_client, t
         assert r.status_code == 400 and "Only holding" in r.json()["error"]
     finally:
         await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_view_reads_the_register_after_the_block_only_for_a_float(minimal_state):
+    """One request per block and poll; the extra one only when the last register is a float."""
+    from app.config import ModbusServerSettings, ModbusViewSegment, ServerConfig
+    from app.routers.modbus_view import read_segment
+
+    class Mgr:
+        def __init__(self): self.calls = []
+        async def read_raw(self, srv, unit, fc, address, count):
+            self.calls.append((address, count))
+            return [0] * count
+
+    srv = ServerConfig(id="s", display_name="s", endpoint_url="modbus-tcp://x:502", protocol="modbus",
+                       modbus=ModbusServerSettings())
+    mgr = Mgr()
+    seg = ModbusViewSegment(area="holding", start=0, count=4, format="dec")
+    out = await read_segment(mgr, srv, seg)
+    assert mgr.calls == [(0, 4)] and out["floats"][3] is None
+
+    mgr.calls.clear()
+    seg.formats = {"3": "float"}
+    out = await read_segment(mgr, srv, seg)
+    assert mgr.calls == [(0, 4), (4, 1)] and out["floats"][3] == 0.0

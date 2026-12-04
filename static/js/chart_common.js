@@ -68,7 +68,7 @@ async function refreshSubListValues() {
 }
 if (document.querySelector('#subList .sub-live')) {
   refreshSubListValues();
-  setInterval(refreshSubListValues, 3000);
+  setInterval(() => { if (!document.hidden) refreshSubListValues(); }, 3000);
   document.addEventListener('visibilitychange', refreshSubListValues);
 }
 

@@ -477,6 +477,6 @@ async function mbRefresh() {
 }
 mbCount();
 mbRefresh();
-setInterval(mbRefresh, 2000);
+setInterval(() => { if (!document.hidden) mbRefresh(); }, 2000);
 </script>
 {% endblock %}
