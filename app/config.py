@@ -126,6 +126,7 @@ class ModbusViewSegment(BaseModel):
     format: Literal["dec", "int", "hex", "bin", "float"] = "dec"   # default of the block
     formats: dict[str, str] = {}     # address → format, where a register differs
     unit_id: Optional[int] = None    # None = server default
+    every_ms: Optional[int] = None   # own read rate of the block; None = the page's
 
 
 class ModbusServerSettings(BaseModel):

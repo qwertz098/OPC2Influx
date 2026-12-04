@@ -18,10 +18,11 @@
   <div class="card-body" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px">
     <button type="button" class="btn btn-primary btn-xs" onclick="mvAdd()">+ Block</button>
     <button type="button" class="btn btn-tool btn-xs" id="mvPause" onclick="mvTogglePause()">⏸ Pause</button>
-    <label class="text-sm text-muted">Read every
-      <select class="select select-sm" id="mvEvery" style="width:auto" onchange="mvKick()">
-        <option value="500">0.5 s</option><option value="1000" selected>1 s</option>
-        <option value="2000">2 s</option><option value="5000">5 s</option>
+    <label class="text-sm text-muted" title="Read rate of all blocks that have no own one">Read every
+      <select class="select select-sm" id="mvEvery" style="width:auto" onchange="localStorage.setItem('mvEvery', this.value); mvKick()">
+        <option value="250">0.25 s</option><option value="500">0.5 s</option><option value="1000" selected>1 s</option>
+        <option value="2000">2 s</option><option value="5000">5 s</option><option value="10000">10 s</option>
+        <option value="30000">30 s</option><option value="60000">1 min</option>
       </select></label>
     <label class="text-sm text-muted" title="From 0: protocol addresses. From 1: the first register is 1, as many manuals count. Server setting, also used by the register editor.">Addresses from
       <select class="select select-sm" id="mvBase" style="width:auto" onchange="mvSetBase(this.value)">
@@ -43,6 +44,8 @@
 const MV_BASE = '/config/servers/{{ srv.id }}/view';
 const MV_AREAS = {{ areas | tojson }};          // area → [function, bits, label]
 const MV_FORMATS = {{ formats | tojson }};
+const MV_RATES = {250: '0.25 s', 500: '0.5 s', 1000: '1 s', 2000: '2 s', 5000: '5 s', 10000: '10 s', 30000: '30 s', 60000: '1 min'};
+let mvReadAt = {};                              // block id → time of its last read
 let mvSegs = {{ segments | tojson }};
 let mvBase = {{ srv.modbus.address_base }};       // addresses shown and typed count from 0 or 1
 let mvData = {};                                // block id → {values, floats, errors}
@@ -97,6 +100,9 @@ function mvBlockHtml(seg) {
         <select class="select select-sm" style="width:auto" onchange="mvChange('${seg.id}', {format: this.value})">${mvOptions(MV_FORMATS, seg.format)}</select></label>`}
       <label title="Unit / slave id; empty = the server's ({{ srv.modbus.unit_id }})">Unit <input class="input input-sm mono" style="width:60px"
              value="${seg.unit_id === null ? '' : seg.unit_id}" placeholder="{{ srv.modbus.unit_id }}" onchange="mvChange('${seg.id}', {unit_id: this.value})"></label>
+      <label title="How often this block is read; Page = the rate chosen at the top">Read
+        <select class="select select-sm" style="width:auto" onchange="mvChange('${seg.id}', {every_ms: this.value})">
+          <option value="">Page</option>${mvOptions(MV_RATES, seg.every_ms === null ? '' : String(seg.every_ms))}</select></label>
       <span class="mv-step">
         <button type="button" class="btn btn-tool btn-xs" title="Previous block of the same length" onclick="mvShift('${seg.id}', -1)">◀</button>
         <button type="button" class="btn btn-tool btn-xs" title="Next block of the same length" onclick="mvShift('${seg.id}', 1)">▶</button>
@@ -164,9 +170,11 @@ async function mvChange(id, patch) {
     mvSegs[i] = d.segment;
     mvData[id] = d.data;
     delete mvLast[id];
+    mvReadAt[id] = Date.now();
     const card = $('mv-' + id);
     card.innerHTML = mvBlockHtml(d.segment);
     mvPaint(d.segment, false);
+    if ('every_ms' in patch) mvKick();
   } catch (e) {
     mvBlockError(id, e.message);
   }
@@ -231,11 +239,18 @@ async function mvSetFormat(id, address, sel) {
   }
 }
 
+function mvRate(seg) { return seg.every_ms || +$('mvEvery').value; }
+
 async function mvTick() {
   if (mvPaused || mvBusy || !mvSegs.length) return;
+  const now = Date.now();
+  // only the blocks whose own time has come (50 ms tolerance for the timer)
+  const due = mvSegs.filter(s => now - (mvReadAt[s.id] || 0) >= mvRate(s) - 50);
+  if (!due.length) return;
   mvBusy = true;
   try {
-    const r = await fetch(MV_BASE + '/values');
+    due.forEach(s => { mvReadAt[s.id] = now; });
+    const r = await fetch(MV_BASE + '/values?ids=' + due.map(s => s.id).join(','));
     const d = await r.json();
     const conn = $('mvConn');
     conn.textContent = d.connected ? 'Connected' : 'Disconnected';
@@ -253,9 +268,13 @@ async function mvTick() {
   }
 }
 
+// The timer runs at the fastest rate in use; mvTick picks the blocks that are due
 function mvKick() {
   clearTimeout(mvTimer);
-  const loop = async () => { await mvTick(); mvTimer = setTimeout(loop, +$('mvEvery').value); };
+  const loop = async () => {
+    await mvTick();
+    mvTimer = setTimeout(loop, Math.max(200, Math.min(+$('mvEvery').value, ...mvSegs.map(mvRate))));
+  };
   loop();
 }
 
@@ -265,6 +284,8 @@ function mvTogglePause() {
   if (mvPaused) $('mvState').textContent = 'Paused';
 }
 
+if (localStorage.getItem('mvEvery') && $('mvEvery').querySelector(`option[value="${localStorage.getItem('mvEvery')}"]`))
+  $('mvEvery').value = localStorage.getItem('mvEvery');
 mvRender();
 mvKick();
 </script>

@@ -708,3 +708,18 @@ localizeTimes();
 // (longer, another hour) would show: a visible jump at every refresh.
 document.addEventListener('htmx:afterSwap', () => localizeTimes());
 document.addEventListener('htmx:afterSettle', () => localizeTimes());
+
+// Live values change their length ("4.6" → "4.5943", "0" → "false"). An element
+// that has been wide once keeps that width, so the layout around it stands still.
+// Call after writing the texts: all widths are read first, then set (one layout).
+function keepWidths(elements) {
+  const list = [...elements].filter(el => el && el.isConnected);
+  const widths = list.map(el => Math.ceil(el.getBoundingClientRect().width));
+  list.forEach((el, i) => {
+    if (widths[i] > (el._keptWidth || 0)) {
+      el._keptWidth = widths[i];
+      el.style.minWidth = widths[i] + 'px';
+    }
+  });
+}
+window.keepWidths = keepWidths;

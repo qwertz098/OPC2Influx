@@ -370,6 +370,7 @@ Besides OPC UA, the app reads Modbus TCP devices. A device is added on the **Ser
 - **Addresses count from** `0` (protocol addresses) or `1` (the first register is 1, as many manuals count). It changes how the register editor and the Register view show and take addresses; stored addresses and import / export lists stay 0-based
 - **Register view** (button **View** in the server row) — for commissioning a device: add blocks of registers by mode (coil `0x01`, discrete input `0x02`, holding `0x03`, input `0x04`), start and length, with a default format (Dec, Dec ±, Hex, Bin, Float). Mode, start and length apply as soon as they are changed, ◀ ▶ step to the neighbouring block, and each register can get its own format. The blocks are read only while the page is open and are **not recorded**: they are no subscriptions and write nothing to InfluxDB. Values that change are highlighted
 - A **new register** on the Registers page is set up inactive: tick its box (or **All on**) to record it
+- **Registers page, for all (or the filtered) registers at once:** **Interval…** sets the polling interval, **Export text** gives the list as semicolon-separated text that **Paste list** takes back, **Delete all** removes them. In the Register view each block can have its own read rate (**Read**); the rate at the top applies to the others
 
 ### Registers
 

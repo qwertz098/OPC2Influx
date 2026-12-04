@@ -56,6 +56,14 @@ async def test_view_blocks_are_read_live_and_not_recorded(async_client, tmp_conf
         vals = (await c.get(base + "/values")).json()["segments"]
         assert vals[seg["id"]]["values"] == [1, 0xFFFE] and vals[bad["segment"]["id"]]["errors"][0]["start"] == 100
 
+        # own read rate of a block, and reading only some blocks
+        r = await c.post(base, json={"id": seg["id"], "every_ms": "5000"})
+        assert r.json()["segment"]["every_ms"] == 5000
+        assert (await c.post(base, json={"id": seg["id"], "every_ms": ""})).json()["segment"]["every_ms"] is None
+        assert (await c.post(base, json={"id": seg["id"], "every_ms": 5})).status_code == 400
+        some = (await c.get(base + "/values", params={"ids": seg["id"]})).json()["segments"]
+        assert list(some) == [seg["id"]]
+
         # wrong input
         assert (await c.post(base, json={"start": "abc"})).json()["error"] == "start: not a number (abc)"
         assert (await c.post(base, json={"start": 65535, "count": 5})).status_code == 400

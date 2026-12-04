@@ -49,13 +49,7 @@ function fmtVal(v) {
 function formatLiveValue(v) {
   if (v === null || v === undefined) return '';
   if (typeof v === 'boolean') return v ? 'true' : 'false';
-  if (typeof v === 'number') {
-    if (Number.isInteger(v)) return String(v);
-    const a = Math.abs(v);
-    if (a >= 100000) return v.toFixed(0);
-    if (a >= 1000) return v.toFixed(1);
-    return String(+v.toPrecision(5));
-  }
+  if (typeof v === 'number') return fmtVal(v);   // fixed decimals per magnitude: "4.6000", not "4.6"
   const s = String(v);
   return s.length > 14 ? s.slice(0, 13) + '…' : s;
 }
@@ -69,6 +63,7 @@ async function refreshSubListValues() {
       const text = formatLiveValue(values[el.dataset.subId]);
       if (el.textContent !== text) el.textContent = text;
     });
+    if (window.keepWidths) keepWidths(document.querySelectorAll('#subList .sub-live:not(:empty)'));
   } catch (e) { /* server restarting: keep what is shown */ }
 }
 if (document.querySelector('#subList .sub-live')) {
