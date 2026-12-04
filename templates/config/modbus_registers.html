@@ -17,8 +17,8 @@
            oninput="mbFilter()">
     <span class="text-sm text-muted" id="mbCount"></span>
     <span class="actions" style="margin-left:auto">
-      <button type="button" class="btn btn-tool btn-xs" onclick="mbAll(true)" title="Read all (shown) registers">Alle an</button>
-      <button type="button" class="btn btn-tool btn-xs" onclick="mbAll(false)" title="Read none of the (shown) registers">Alle ab</button>
+      <button type="button" class="btn btn-tool btn-xs" onclick="mbAll(true)" title="Read all (shown) registers">All on</button>
+      <button type="button" class="btn btn-tool btn-xs" onclick="mbAll(false)" title="Read none of the (shown) registers">All off</button>
       <a class="btn btn-tool btn-xs" href="/config/servers/{{ srv.id }}/registers/export.csv">Export CSV</a>
       <button type="button" class="btn btn-tool btn-xs" onclick="document.getElementById('mbImport').click()">Import CSV</button>
       <button type="button" class="btn btn-tool btn-xs" onclick="mbPasteOpen()" title="Paste a register table, e.g. from an AI or a spreadsheet">Paste list</button>
@@ -172,7 +172,9 @@
     </div>
     <p class="text-xs text-muted" style="margin:8px 0 0">Addresses are 0-based protocol addresses: holding register 40001 and
       input register 30001 are address 0, coil 00001 is coil 0. Registers that are close together are read in one request.
-      Values go to InfluxDB / SQLite like OPC UA subscriptions and can be used in alarms, charts, reports and reference tables.</p>
+      <strong>A new register is not recorded yet:</strong> tick its box in the first column (or <em>All on</em>) to read it
+      continuously. From then on its values go to InfluxDB / SQLite like OPC UA subscriptions and can be used in alarms,
+      charts, reports and reference tables. An imported list can switch registers on with an <code>enabled</code> column (1 / 0).</p>
   </div>
 </div>
 

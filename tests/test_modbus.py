@@ -237,6 +237,9 @@ async def test_register_routes(async_client, tmp_config_dir):
     r = await c.post(base, json={"name": "Power", "area": "holding", "address": "0", "type": "float32"})
     assert r.status_code == 200
     rid = r.json()["id"]
+    # a new register is set up but not recorded until it is switched on
+    new = yaml.safe_load((tmp_config_dir / "subscriptions.yaml").read_text())["subscriptions"]
+    assert [s["enabled"] for s in new if s["id"] == rid] == [False]
     r = await c.post(base, json={"name": "Dup", "area": "holding", "address": "0", "type": "float32"})
     assert r.status_code == 400 and "already configured" in r.json()["error"]
     r = await c.post(base, json={"name": "Bad", "address": "1", "type": "bool"})
@@ -253,9 +256,14 @@ async def test_register_routes(async_client, tmp_config_dir):
     assert by["Temp"]["node_id"] == "hr4:uint16*0.1" and by["Temp"]["modbus"]["scale"] == 0.1
     assert by["Run"]["node_id"] == "hr5.0" and by["Pump"]["enabled"] is False
     assert by["Power"]["influxdb"]["measurement"] == "Power"
+    assert by["Temp"]["enabled"] is True and by["Power"]["enabled"] is True     # the enabled column switches on
+    r = await c.post(base + "/import", files={"file": ("r.csv", b"name;area;address\nNoColumn;hr;9\n", "text/csv")})
+    assert r.json()["added"] == 1
+    subs = yaml.safe_load((tmp_config_dir / "subscriptions.yaml").read_text())["subscriptions"]
+    assert [s["enabled"] for s in subs if s["display_name"] == "NoColumn"] == [False]
 
     r = await c.post(f"{base}/all", json={"enabled": True})
-    assert r.json()["changed"] == 1
+    assert r.json()["changed"] == 2      # Pump (enabled 0) and NoColumn (no column)
     r = await c.post(f"{base}/all", json={"enabled": False, "ids": [rid]})
     assert r.json()["changed"] == 1
     r = await c.post(f"{base}/{rid}/toggle", json={"enabled": True})
@@ -263,13 +271,13 @@ async def test_register_routes(async_client, tmp_config_dir):
 
     r = await c.get(base + "/export.csv")
     lines = r.text.strip().splitlines()
-    assert lines[0].startswith("name,area,address,type") and len(lines) == 5
+    assert lines[0].startswith("name,area,address,type") and len(lines) == 6
     page = await c.get(base)
-    assert page.status_code == 200 and "Alle an" in page.text and "hr5.0" in page.text
+    assert page.status_code == 200 and "All on" in page.text and "hr5.0" in page.text
     r = await c.get(base + "/values")
     assert r.json()["connected"] is False and set(r.json()["registers"]) == {s["id"] for s in subs}
     servers_page = await c.get("/config/servers")
-    assert "Registers (4/4)" in servers_page.text
+    assert "Registers (5/5)" in servers_page.text
 
 
 @pytest.mark.asyncio

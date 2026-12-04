@@ -96,8 +96,10 @@ def _upsert(state: RuntimeState, srv: ServerConfig, data: dict, reg_id: str = ""
     sub = next((r for r in regs if r.id == reg_id), None) if reg_id else None
     if sub is None:
         d = srv.polling_defaults
+        # A new register is set up but not recorded yet: its box in the list switches
+        # it on (an import can say so with an "enabled" column)
         sub = SubscriptionConfig(
-            server_id=srv.id, node_id=node_id, display_name=name, modbus=mp,
+            server_id=srv.id, node_id=node_id, display_name=name, modbus=mp, enabled=False,
             influxdb=SubscriptionInfluxConfig(measurement=measurement),
             polling=PollingConfig(interval_ms=interval, write_mode=d.write_mode, threshold=d.threshold,
                                   heartbeat_interval_seconds=d.heartbeat_interval_seconds))
