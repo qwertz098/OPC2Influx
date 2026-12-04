@@ -43,7 +43,7 @@
 <script>
 const MV_BASE = '/config/servers/{{ srv.id }}/view';
 const MV_AREAS = {{ areas | tojson }};          // area → [function, bits, label]
-const MV_FORMATS = {{ formats | tojson }};
+const MV_FORMATS = new Map({{ formats.items() | list | tojson }});   // in this order
 const MV_RATES = {250: '0.25 s', 500: '0.5 s', 1000: '1 s', 2000: '2 s', 5000: '5 s', 10000: '10 s', 30000: '30 s', 60000: '1 min'};
 let mvReadAt = {};                              // block id → time of its last read
 let mvSegs = {{ segments | tojson }};
@@ -71,7 +71,7 @@ function mvFormat(seg, i, d) {
 }
 
 function mvOptions(map, selected) {
-  return Object.entries(map).map(([k, t]) => `<option value="${k}" ${k === selected ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  return [...(map instanceof Map ? map : Object.entries(map))].map(([k, t]) => `<option value="${k}" ${k === selected ? 'selected' : ''}>${esc(t)}</option>`).join('');
 }
 
 // Whole block: header with the live fields, one row per register
@@ -85,7 +85,7 @@ function mvBlockHtml(seg) {
       <span class="mv-hexaddr">${shown.toString(16).toUpperCase().padStart(4, '0')}h</span>
       <span class="mv-val mono">—</span>
       ${seg.bits ? '' : `<select class="mv-fmt ${own ? 'mv-own' : ''}" title="Format of this register" onchange="mvSetFormat('${seg.id}', ${a}, this)">
-        <option value="">${esc(MV_FORMATS[seg.format])} ·</option>${mvOptions(MV_FORMATS, own || '')}</select>`}
+        <option value="">${esc(MV_FORMATS.get(seg.format))} ·</option>${mvOptions(MV_FORMATS, own || '')}</select>`}
     </div>`;
   }
   return `<div class="card-header mv-head">
@@ -222,6 +222,9 @@ async function mvAdd() {
 }
 
 async function mvDelete(id) {
+  const seg = mvSegs.find(s => s.id === id);
+  const what = (seg.name ? seg.name + ': ' : '') + MV_AREAS[seg.area][2] + ' ' + (seg.start + mvBase) + ' – ' + (seg.start + seg.count - 1 + mvBase);
+  if (!confirm(`Remove the block ${what}?\n\nIts formats of single registers go with it.`)) return;
   await mvPost('/' + id + '/delete', {});
   mvSegs = mvSegs.filter(s => s.id !== id);
   delete mvData[id];
