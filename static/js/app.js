@@ -820,3 +820,51 @@ document.addEventListener('click', e => {
   t.hidden = !t.hidden;
   b.setAttribute('aria-expanded', !t.hidden);
 });
+
+// Tables with class stack-table become a list of blocks on a phone (app.css). For
+// that every cell gets the head of its column (data-label) and its part in the
+// block (data-m): check, title (first other column), value, actions, or none.
+// A <th data-m="…"> sets the part; a column headed "Actions" is the buttons.
+function labelStackTables(root) {
+  (root || document).querySelectorAll('table.stack-table').forEach(table => {
+    const heads = [...table.querySelectorAll('thead th')];
+    const parts = heads.map(th => th.dataset.m || (th.textContent.trim() === 'Actions' ? 'actions' : ''));
+    if (!parts.includes('title')) parts[parts.findIndex(p => !p)] = 'title';
+    table.querySelectorAll('tbody > tr').forEach(tr => {
+      if (tr.querySelector(':scope > td[colspan]')) return;            // edit form, empty state
+      [...tr.children].forEach((td, i) => {
+        const part = parts[i] || '', label = heads[i] ? heads[i].textContent.trim() : '';
+        if (part) td.dataset.m = part;
+        if (!part && label) td.dataset.label = label;
+        const empty = !td.querySelector('input, select, button, a, img, svg') && ['', '–', '—'].includes(td.textContent.trim());
+        if (empty && part !== 'value') td.dataset.empty = ''; else delete td.dataset.empty;
+      });
+    });
+  });
+}
+document.addEventListener('DOMContentLoaded', () => labelStackTables());
+document.addEventListener('htmx:afterSettle', () => labelStackTables());
+
+// Old info symbol (.info-icon with a title): a click shows the title as a popover,
+// because a phone has no hover. Click elsewhere, Escape or scrolling closes it.
+document.addEventListener('click', e => {
+  const icon = e.target.closest('.info-icon[title]');
+  let pop = document.getElementById('infoPop');
+  const same = pop && !pop.hidden && pop._for === icon;
+  if (pop) pop.hidden = true;
+  if (icon) e.preventDefault();          // inside a <label>: no second click on its field, which would close this again
+  if (!icon || same) return;
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'infoPop'; pop.className = 'info-pop';
+    document.body.appendChild(pop);
+  }
+  pop.textContent = icon.title;
+  pop._for = icon;
+  pop.hidden = false;
+  const r = icon.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  pop.style.top = (r.bottom + h + 8 > innerHeight && r.top - h - 6 > 0 ? r.top - h - 6 : r.bottom + 6) + 'px';
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const p = document.getElementById('infoPop'); if (p) p.hidden = true; } });
+window.addEventListener('scroll', () => { const p = document.getElementById('infoPop'); if (p) p.hidden = true; }, {passive: true});   // the page, not a list inside it
