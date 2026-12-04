@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from app.config import ModbusServerSettings, ServerConfig, ServerAuth, ServerStaticTag, save_servers
+from app.config import ModbusServerSettings, ServerConfig, ServerAuth, ServerStaticTag, save_servers, save_subscriptions
 from app.dependencies import get_state
 from app.state import RuntimeState
 
@@ -179,8 +179,17 @@ async def save_polling_defaults(server_id: str, request: Request, state: Runtime
 async def delete_server(server_id: str, state: RuntimeState = Depends(get_state)):
     state.config.servers.servers = [s for s in state.config.servers.servers if s.id != server_id]
     save_servers(state.config.servers, state.config_dir)
+    # Its subscriptions / registers go with it: nothing can read them any more, and a
+    # server added again gets a new id, so they would only linger in the signal lists
+    subs = state.config.subscriptions
+    kept = [s for s in subs.subscriptions if s.server_id != server_id]
+    if len(kept) != len(subs.subscriptions):
+        subs.subscriptions = kept
+        save_subscriptions(subs, state.config_dir)
     if state.opcua_manager:
         await state.opcua_manager.reconcile()
+    if state.polling_engine:
+        await state.polling_engine.reconcile()
     return RedirectResponse("/config/servers", status_code=303)
 
 

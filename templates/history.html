@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}History{% endblock %}
 
+{% block main_class %}main-wide{% endblock %}
 {% block content %}
 <div class="page-header" style="margin-bottom:.5rem">
   <h1>History</h1>
@@ -386,7 +387,7 @@ function getOrInitChart() {
   if (!chart) {
     chart = echarts.init(document.getElementById('chart-area'));
     chart.on('finished', () => placeYInputs(chart, {L: 0, R: usesRightAxis(selectedSignals) ? 2 : null}));
-    window.addEventListener('resize', () => chart.resize());
+    followSize(chart, document.getElementById('chart-area'));
     chart.on('datazoom', onDataZoom);
     chart.getZr().on('dblclick', () => {
       if (!range) return;
@@ -716,9 +717,7 @@ function renderLegend() {
     const swatch = document.createElement('span');
     swatch.className = 'hist-legend-swatch';
     swatch.style.background = sig.color;
-    const name = document.createElement('span');
-    name.className = 'hist-legend-name';
-    name.textContent = sigLabel(sig);
+    const name = legendName(sigLabel(sig));
     const range_ = document.createElement('span');
     range_.className = 'text-muted hist-legend-range';
     range_.dataset.legendRange = key;

@@ -53,6 +53,7 @@ body { font-family: var(--font); font-size: 14px; color: var(--text); background
 
 /* --- Layout --- */
 .main-content { padding: 24px; max-width: 1400px; margin: 0 auto; }
+.main-content.main-wide { max-width: none; }   /* Chart / History: the chart takes the whole window */
 .page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
 .page-header h1 { font-size: 20px; font-weight: 700; }
 .page-header h1 + .text-muted { margin-right: auto; }   /* subtitle next to the title, actions to the right */
@@ -314,9 +315,13 @@ textarea.input { resize: vertical; }
 
 /* Side panel + main area, the border between them can be dragged (app.js) */
 .side-split {
-  display: grid; grid-template-columns: var(--side-w, 300px) 1fr; gap: 1rem;
+  display: grid; grid-template-columns: var(--side-w, 300px) minmax(0, 1fr); gap: 1rem;
   align-items: start; position: relative;
 }
+/* minmax(0, …) and min-width: 0: the chart's canvas has a fixed pixel width, which
+   would otherwise keep the main area from shrinking and push its right edge
+   (the right y axis) out of view when the panel is made wider */
+.side-split > * { min-width: 0; }
 /* InfluxDB target form: table of the History levels */
 .history-levels table { border-collapse: collapse; margin-bottom: 4px; }
 .history-levels th { font-size: .72rem; font-weight: 600; text-align: left; padding: 0 6px 2px 0; color: var(--text-muted); }
@@ -421,7 +426,11 @@ tr[id^="edit-"]:empty { display: none; }
 .hist-legend-row { display: flex; align-items: center; gap: .5rem; padding: 3px 0; border-bottom: 1px solid var(--border); font-size: .82rem; }
 .hist-legend-row:last-child { border-bottom: none; }
 .hist-legend-swatch { display: inline-block; width: 22px; height: 3px; border-radius: 2px; flex-shrink: 0; }
-.hist-legend-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* direction: rtl puts the cut and the "…" at the left end of a name that does not fit */
+.legend-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  direction: rtl; text-align: left;
+}
 .hist-legend-range { font-size: .75rem; white-space: nowrap; }
 .hist-legend-val { font-weight: 600; min-width: 60px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 

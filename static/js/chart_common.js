@@ -124,6 +124,31 @@ function hexAlpha(hex, a) {
 // ─── Y axes ──────────────────────────────────────────────────────────────────
 // Each signal sits on the left (default) or right Y axis: sig.axis = 'L' | 'R'.
 function sigSide(sig) { return sig && sig.axis === 'R' ? 'R' : 'L'; }
+// Keeps the chart as large as its element. The element also changes size without
+// the window doing so (side panel dragged, scrollbar appearing, a list growing),
+// and a canvas left wider than its card has its right edge, the right y axis, cut off.
+function followSize(chart, el) {
+  window.addEventListener('resize', () => chart.resize());
+  if (!window.ResizeObserver) return;
+  let frame = 0;
+  new ResizeObserver(() => {
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; chart.resize(); });
+  }).observe(el);
+}
+
+// Name of a legend row. Too long for the row, it is cut at the left ("…Globals.TT285_Temp"):
+// the end of a path is what tells signals apart. The full name is the tooltip.
+function legendName(text) {
+  const el = document.createElement('span');
+  el.className = 'legend-name';
+  el.title = text;
+  const inner = document.createElement('bdi');     // keeps dots and digits in reading order
+  inner.dir = 'ltr';
+  inner.textContent = text;
+  el.appendChild(inner);
+  return el;
+}
+
 function usesRightAxis(signals) {
   for (const sig of signals.values()) if (sigSide(sig) === 'R') return true;
   return false;
