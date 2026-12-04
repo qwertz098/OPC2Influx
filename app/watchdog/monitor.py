@@ -34,7 +34,7 @@ class WatchdogService:
         delay = timedelta(seconds=cfg.connection_loss_alert_delay_seconds)
         now = datetime.now(timezone.utc)
 
-        # Check OPC UA servers
+        # Check the servers (OPC UA and Modbus)
         for srv in self._state.config.servers.servers:
             if not srv.enabled:
                 continue
@@ -42,7 +42,8 @@ class WatchdogService:
             if status is None:
                 continue
 
-            key = f"opcua:{srv.id}"
+            key = f"opcua:{srv.id}"       # kept for both protocols: existing alarm keys stay valid
+            kind = "Modbus" if srv.protocol == "modbus" else "OPC UA"
             if not status.connected:
                 if key not in self._disconnect_since:
                     self._disconnect_since[key] = now
@@ -52,14 +53,14 @@ class WatchdogService:
                             key=key,
                             subject=f"Connection lost: {srv.display_name}",
                             body=(
-                                f"OPC UA server '{srv.display_name}' ({srv.endpoint_url}) "
+                                f"{kind} server '{srv.display_name}' ({srv.endpoint_url}) "
                                 f"has been unreachable since {self._disconnect_since[key].isoformat()}.\n"
                                 f"Last error: {status.last_error}\n"
                                 f"Reconnect attempts: {status.reconnect_attempts}"
                             ),
                         )
                         status.alerted = True
-                        self._state.add_alarm("error", key, f"OPC UA connection lost: {srv.display_name}")
+                        self._state.add_alarm("error", key, f"{kind} connection lost: {srv.display_name}")
             else:
                 if key in self._disconnect_since:
                     del self._disconnect_since[key]
@@ -68,10 +69,10 @@ class WatchdogService:
                         await alert_mgr.send_alert(
                             key=f"{key}:recovery",
                             subject=f"Connection restored: {srv.display_name}",
-                            body=f"OPC UA server '{srv.display_name}' is back online at {now.isoformat()}.",
+                            body=f"{kind} server '{srv.display_name}' is back online at {now.isoformat()}.",
                         )
                     status.alerted = False
-                    self._state.add_alarm("info", key, f"OPC UA connection restored: {srv.display_name}")
+                    self._state.add_alarm("info", key, f"{kind} connection restored: {srv.display_name}")
 
         # Check InfluxDB targets
         for target in self._state.config.influxdb.targets:

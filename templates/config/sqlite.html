@@ -116,7 +116,7 @@
   <div class="card-header">Schema Info</div>
   <div class="card-body">
     <p class="text-sm text-muted">
-      One SQLite table is created per OPC UA server (named after the server's display name).
+      One SQLite table is created per server (named after the server's display name).
       Each table has a <code>time</code> column plus one column per subscription, named
       <code>{measurement}_{field_name}</code> (dots in measurement replaced by underscores).
       One row is inserted per server per write interval containing the most recently polled values.

@@ -54,3 +54,41 @@ async def test_different_keys_not_suppressed():
     await mgr.send_alert("key_a", "Alert A", "body")
     await mgr.send_alert("key_b", "Alert B", "body")
     assert len(sent) == 2
+
+
+@pytest.mark.asyncio
+async def test_connection_alert_names_the_protocol():
+    """A Modbus server is not called "OPC UA server" in the alert mail and the alarm list."""
+    from types import SimpleNamespace as NS
+
+    from app.config import AppConfig, ServerConfig
+    from app.watchdog.monitor import WatchdogService
+
+    cfg = AppConfig()
+    cfg.alerts.watchdog.connection_loss_alert_delay_seconds = 0
+    cfg.servers.servers = [
+        ServerConfig(id="mb", display_name="wago mb", protocol="modbus", endpoint_url="modbus-tcp://10.0.0.5:502"),
+        ServerConfig(id="ua", display_name="wago", endpoint_url="opc.tcp://10.0.0.5:4840"),
+    ]
+    mails, alarms = [], []
+
+    async def send_alert(key, subject, body):
+        mails.append(body)
+
+    def status():
+        return NS(connected=False, alerted=False, last_error="refused", reconnect_attempts=3)
+
+    state = NS(config=cfg, alert_manager=NS(send_alert=send_alert), influx_status={},
+               server_status={"mb": status(), "ua": status()},
+               add_alarm=lambda level, key, text: alarms.append(text))
+    svc = WatchdogService(state)
+    await svc._check()            # notes the time of the loss
+    await svc._check()            # delay 0: alerts
+    assert mails[0].startswith("Modbus server 'wago mb' (modbus-tcp://10.0.0.5:502)")
+    assert mails[1].startswith("OPC UA server 'wago' (opc.tcp://10.0.0.5:4840)")
+    assert alarms[:2] == ["Modbus connection lost: wago mb", "OPC UA connection lost: wago"]
+    for s in state.server_status.values():
+        s.connected = True
+    await svc._check()
+    assert mails[2].startswith("Modbus server 'wago mb' is back online")
+    assert "Modbus connection restored: wago mb" in alarms

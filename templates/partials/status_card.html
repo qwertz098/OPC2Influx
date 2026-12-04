@@ -2,9 +2,9 @@
 {% macro fmt_bytes(b) %}{% if b >= 1073741824 %}{{ "%.1f GB"|format(b/1073741824) }}{% elif b >= 1048576 %}{{ "%.1f MB"|format(b/1048576) }}{% elif b >= 1024 %}{{ "%.0f KB"|format(b/1024) }}{% else %}{{ b }} B{% endif %}{% endmacro %}
 <div class="status-grid">
 
-  <!-- OPC UA Servers -->
+  <!-- Servers (OPC UA and Modbus) -->
   <div class="card">
-    <div class="card-header">OPC UA Servers</div>
+    <div class="card-header">Servers</div>
     <div class="card-body">
       {% for srv in servers %}
       {% set status = server_status.get(srv.id) %}
