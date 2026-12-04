@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -189,6 +190,29 @@ class ModbusManager:
         """'unit/area/address' → last error, for the register page."""
         return dict(self._bad.get(server_id, {}))
 
+    @asynccontextmanager
+    async def _client(self, srv: ServerConfig):
+        """The running connection of a server, or a short-lived one if it is
+        disabled / not connected (register editor preview, Register view)."""
+        client = self._clients.get(srv.id)
+        if client is not None and client.connected:
+            yield client
+            return
+        host, port = parse_endpoint(srv.endpoint_url)
+        tmp = ModbusTcpClient(host, port, timeout=max(0.2, srv.modbus.timeout_ms / 1000))
+        try:
+            await tmp.connect()
+            yield tmp
+        finally:
+            await tmp.close()
+
+    @staticmethod
+    async def _write(client: ModbusTcpClient, mode: str, unit: int, area: str, address: int, values: list) -> None:
+        if area == "coil":
+            await client.write_coils(unit, address, [bool(v) for v in values], mode)
+        else:
+            await client.write_registers(unit, address, [int(v) for v in values], mode)
+
     async def write(self, server_id: str, unit: int, area: str, address: int, values: list) -> None:
         """Write coils (bools) or holding registers (words) over the running
         connection; raises ConnectionError when not connected, ModbusError
@@ -197,42 +221,19 @@ class ModbusManager:
         if client is None or not client.connected:
             raise ConnectionError("not connected")
         srv = next((s for s in self.servers() if s.id == server_id), None)
-        mode = srv.modbus.write_function if srv else "auto"
-        if area == "coil":
-            await client.write_coils(unit, address, [bool(v) for v in values], mode)
-        else:
-            await client.write_registers(unit, address, [int(v) for v in values], mode)
+        await self._write(client, srv.modbus.write_function if srv else "auto", unit, area, address, values)
 
     async def write_raw(self, srv: ServerConfig, unit: int, area: str, address: int, values: list) -> None:
         """Write over the running connection, or a short-lived one if the server
-        is disabled / not connected (Register view, commissioning)."""
-        client = self._clients.get(srv.id)
-        if client is not None and client.connected:
-            return await self.write(srv.id, unit, area, address, values)
-        host, port = parse_endpoint(srv.endpoint_url)
-        tmp = ModbusTcpClient(host, port, timeout=max(0.2, srv.modbus.timeout_ms / 1000))
-        try:
-            await tmp.connect()
-            if area == "coil":
-                await tmp.write_coils(unit, address, [bool(v) for v in values], srv.modbus.write_function)
-            else:
-                await tmp.write_registers(unit, address, [int(v) for v in values], srv.modbus.write_function)
-        finally:
-            await tmp.close()
+        is not connected (Register view, commissioning)."""
+        async with self._client(srv) as client:
+            await self._write(client, srv.modbus.write_function, unit, area, address, values)
 
     async def read_raw(self, srv: ServerConfig, unit: int, function: int, address: int, count: int) -> list:
         """One read over the running connection, or a short-lived one if the
         server is disabled / not connected (register editor preview)."""
-        client = self._clients.get(srv.id)
-        if client is not None and client.connected:
+        async with self._client(srv) as client:
             return await client.read(unit, function, address, count)
-        host, port = parse_endpoint(srv.endpoint_url)
-        tmp = ModbusTcpClient(host, port, timeout=max(0.2, srv.modbus.timeout_ms / 1000))
-        try:
-            await tmp.connect()
-            return await tmp.read(unit, function, address, count)
-        finally:
-            await tmp.close()
 
     async def read_node_value(self, server_id: str, node_id: str) -> Any:
         return (await self.read_node_values(server_id, [node_id]))[0]

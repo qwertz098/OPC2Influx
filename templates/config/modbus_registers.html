@@ -46,11 +46,11 @@
   <div class="card-body" style="padding:0">
     <div id="mbMsg" class="text-sm" style="padding:6px 16px" hidden></div>
     <div style="overflow-x:auto">
-    <table class="table fit-table mb-table mb-compact">
+    <table class="table fit-table mb-table mb-compact stack-table">
       <thead><tr>
-        <th title="Read this register">On</th><th>Name</th><th>Register</th><th>Type</th>
+        <th title="Read this register" data-m="check">On</th><th>Name</th><th>Register</th><th>Type</th>
         <th class="num">Scale / offset</th><th class="num">Unit</th><th class="num">Interval</th>
-        <th class="num">Value</th><th>Actions</th>
+        <th class="num" data-m="value">Value</th><th>Actions</th>
       </tr></thead>
       <tbody id="mbRows">
         {% for r in regs %}{% set m = r.modbus %}
