@@ -1,0 +1,83 @@
+"""Register view of a Modbus server: blocks read live for commissioning, not recorded."""
+from __future__ import annotations
+
+import pytest
+import yaml
+
+from app.modbus.codec import encode
+from app.modbus.server import ModbusTcpServer, RegisterBank
+
+
+@pytest.mark.asyncio
+async def test_view_blocks_are_read_live_and_not_recorded(async_client, tmp_config_dir):
+    bank = RegisterBank()
+    bank.set_words("holding", 0, [1, 0xFFFE, 3])
+    bank.set_words("holding", 10, encode(21.5, "float32", "ABCD"))
+    bank.coil[3] = True
+    bank.valid = {("holding", a) for a in range(0, 20)} | {("coil", a) for a in range(0, 8)}
+    server = ModbusTcpServer(bank, port=0)
+    await server.start()
+    c = async_client
+    try:
+        r = await c.post("/config/servers", data={"protocol": "modbus", "display_name": "Dev",
+                                                   "mb_host": f"127.0.0.1:{server.port}", "mb_unit_id": "1"},
+                         follow_redirects=False)
+        base = r.headers["location"].replace("/registers", "/view")
+        page = await c.get(base)
+        assert page.status_code == 200 and "not recorded" in page.text
+
+        # add a block: answered with its values right away
+        r = await c.post(base, json={"area": "holding", "start": "0", "count": "3", "format": "hex"})
+        seg = r.json()["segment"]
+        assert (seg["function"], seg["bits"], seg["start"], seg["count"]) == (3, False, 0, 3)
+        assert r.json()["data"]["values"] == [1, 0xFFFE, 3] and r.json()["data"]["errors"] == []
+
+        # start, length and mode change in place
+        r = await c.post(base, json={"id": seg["id"], "start": "0x0A", "count": 2})
+        assert r.json()["segment"]["start"] == 10 and r.json()["data"]["floats"][0] == 21.5
+        r = await c.post(base, json={"id": seg["id"], "area": "coil", "start": 0, "count": 8})
+        assert r.json()["segment"]["function"] == 1 and r.json()["data"]["values"][3] == 1
+        assert "floats" not in r.json()["data"]
+        r = await c.post(base, json={"id": seg["id"], "area": "holding", "start": 0, "count": 3})
+
+        # format of one register; the block's default removes the entry again
+        r = await c.post(f"{base}/{seg['id']}/format", json={"address": 1, "format": "int"})
+        assert r.json() == {"formats": {"1": "int"}}
+        r = await c.post(f"{base}/{seg['id']}/format", json={"address": 1, "format": "hex"})
+        assert r.json() == {"formats": {}}
+        r = await c.post(f"{base}/{seg['id']}/format", json={"address": 2, "format": "bin"})
+        r = await c.post(base, json={"id": seg["id"], "count": 2})          # register 2 left the block
+        assert r.json()["segment"]["formats"] == {}
+        assert (await c.post(f"{base}/{seg['id']}/format", json={"address": 9, "format": "bin"})).status_code == 400
+
+        # a block the device refuses shows the error, the others still read
+        bad = (await c.post(base, json={"area": "holding", "start": 100, "count": 4})).json()
+        assert bad["data"]["values"] == [None] * 4 and "exception 2" in bad["data"]["errors"][0]["error"]
+        vals = (await c.get(base + "/values")).json()["segments"]
+        assert vals[seg["id"]]["values"] == [1, 0xFFFE] and vals[bad["segment"]["id"]]["errors"][0]["start"] == 100
+
+        # wrong input
+        assert (await c.post(base, json={"start": "abc"})).json()["error"] == "start: not a number (abc)"
+        assert (await c.post(base, json={"start": 65535, "count": 5})).status_code == 400
+        assert (await c.post(base, json={"count": 5000})).status_code == 400
+
+        # stored with the server, and no subscription came of it
+        saved = yaml.safe_load((tmp_config_dir / "servers.yaml").read_text())["servers"][0]["modbus"]
+        assert [(s["area"], s["start"], s["count"]) for s in saved["view_segments"]] == [("holding", 0, 2), ("holding", 100, 4)]
+        subs = tmp_config_dir / "subscriptions.yaml"
+        assert not subs.exists() or not (yaml.safe_load(subs.read_text()) or {}).get("subscriptions")
+
+        # count from 1: a server setting, kept by the server form
+        assert (await c.post(base + "/base", json={"base": 1})).json() == {"base": 1}
+        sid = base.split("/")[3]
+        await c.post(f"/config/servers/{sid}/update", data={"display_name": "Dev", "mb_host": f"127.0.0.1:{server.port}",
+                                                     "mb_address_base": "1", "reconnect_interval": "7"},
+                     follow_redirects=False)
+        saved = yaml.safe_load((tmp_config_dir / "servers.yaml").read_text())["servers"][0]
+        assert saved["modbus"]["address_base"] == 1 and len(saved["modbus"]["view_segments"]) == 2
+        assert saved["reconnect_interval_seconds"] == 7
+
+        assert (await c.post(f"{base}/{bad['segment']['id']}/delete")).json() == {"ok": True}
+        assert len((await c.get(base + "/values")).json()["segments"]) == 1
+    finally:
+        await server.stop()

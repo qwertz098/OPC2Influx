@@ -25,6 +25,7 @@
       {% if srv.protocol == 'modbus' %}
       {% set regs = register_counts.get(srv.id, (0, 0)) %}
       <a class="btn btn-tool btn-xs" href="/config/servers/{{ srv.id }}/registers">Registers ({{ regs[0] }}/{{ regs[1] }})</a>
+      <a class="btn btn-tool btn-xs" href="/config/servers/{{ srv.id }}/view" title="Look at blocks of registers live, without recording them (commissioning)">View</a>
       {% endif %}
       <button class="btn btn-ghost btn-xs"
         hx-get="/config/servers/{{ srv.id }}/test"

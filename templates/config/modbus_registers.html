@@ -7,7 +7,10 @@
   <span class="badge {% if status and status.connected %}badge-ok{% else %}badge-error{% endif %}" id="mbConn">
     {{ 'Connected' if (status and status.connected) else 'Disconnected' }}</span>
   <span class="mono text-sm text-muted">{{ srv.endpoint_url }} · unit {{ srv.modbus.unit_id }} · {{ srv.modbus.order }}</span>
-  <a class="btn btn-ghost btn-sm" href="/config/servers" style="margin-left:auto">← Servers</a>
+  <span class="actions" style="margin-left:auto">
+    <a class="btn btn-ghost btn-sm" href="/config/servers/{{ srv.id }}/view" title="Look at blocks of registers live, without recording them (commissioning)">Register view</a>
+    <a class="btn btn-ghost btn-sm" href="/config/servers">← Servers</a>
+  </span>
 </div>
 <div id="mbConnError" class="text-sm" style="color:var(--bad);margin:-6px 0 8px">{% if status and status.last_error and not status.connected %}{{ status.last_error }}{% endif %}</div>
 
@@ -41,7 +44,7 @@
             class="{% if not r.enabled %}opacity-50{% endif %}">
           <td><input type="checkbox" class="mb-on" {% if r.enabled %}checked{% endif %} onchange="mbToggle(this)"></td>
           <td class="ellipsis" style="max-width:260px" title="{{ r.display_name }}{% if r.influxdb.measurement != r.display_name %}&#10;measurement {{ r.influxdb.measurement }}{% endif %}">{{ r.display_name }}</td>
-          <td class="mono text-sm" title="{{ areas[m.area][2] }} {{ m.address }} (0-based)">{{ r.node_id.split(':')[0].split('*')[0].split('@')[0] }}</td>
+          <td class="mono text-sm" title="{{ areas[m.area][2] }} {{ m.address }} (0-based){% if srv.modbus.address_base %} = {{ m.address + 1 }} counted from 1{% endif %}">{{ r.node_id.split(':')[0].split('*')[0].split('@')[0] }}</td>
           <td class="mono text-sm">{% if m.bit is not none %}bit {{ m.bit }}{% else %}{{ m.data_type }}{% endif %}{% if m.order and m.bit is none and m.data_type != 'bool' %} <span class="text-muted">{{ m.order }}</span>{% endif %}</td>
           <td class="num mono text-sm">{% if m.scale != 1 or m.offset != 0 %}×{{ '%g' % m.scale }}{% if m.offset %} {{ '%+g' % m.offset }}{% endif %}{% else %}<span class="text-muted">—</span>{% endif %}</td>
           <td class="num mono text-sm">{{ m.unit_id if m.unit_id is not none else '' }}</td>
@@ -110,8 +113,8 @@
         </select>
       </div>
       <div class="form-group" style="flex:0 0 110px">
-        <label class="form-label" title="Protocol address, 0-based. Holding register 40001 = 0, input register 30001 = 0.">Address</label>
-        <input class="input" id="f_address" type="number" min="0" max="65535" value="0">
+        <label class="form-label" title="{% if srv.modbus.address_base %}Counted from 1 (server setting): the first register is 1 = protocol address 0.{% else %}Protocol address, 0-based. Holding register 40001 = 0, input register 30001 = 0.{% endif %}">Address{% if srv.modbus.address_base %} (from 1){% endif %}</label>
+        <input class="input" id="f_address" type="number" min="{{ srv.modbus.address_base }}" max="{{ 65535 + srv.modbus.address_base }}" value="{{ srv.modbus.address_base }}">
       </div>
       <div class="form-group reg-only" style="flex:0 0 120px">
         <label class="form-label">Type</label>
@@ -232,7 +235,7 @@ function mbEdit(id) {
   $('mbEditorTitle').textContent = r ? 'Edit register ' + r.name : 'New register';
   $('f_name').value = r ? r.name : '';
   $('f_area').value = r ? r.area : 'holding';
-  $('f_address').value = r ? r.address : '';
+  $('f_address').value = r ? r.address + MB_BASE : '';
   $('f_type').value = r ? (r.bit !== null ? 'bit' : (r.data_type === 'bool' ? 'uint16' : r.data_type)) : 'uint16';
   $('f_bit').value = r && r.bit !== null ? r.bit : 0;
   $('f_order').value = r ? r.order : '';
@@ -250,9 +253,11 @@ function mbEdit(id) {
   ed.scrollIntoView({behavior: 'smooth', block: 'start'});
   $('f_name').focus();
 }
+const MB_BASE = {{ srv.modbus.address_base }};     // addresses shown and typed count from 0 or 1
 function mbForm() {
   const bitArea = ['coil', 'discrete'].includes($('f_area').value), bit = $('f_type').value === 'bit';
-  return {id: mbEditId, name: $('f_name').value.trim(), area: $('f_area').value, address: $('f_address').value,
+  return {id: mbEditId, name: $('f_name').value.trim(), area: $('f_area').value,
+    address: $('f_address').value === '' ? '' : +$('f_address').value - MB_BASE,
     type: bitArea ? 'bool' : (bit ? 'uint16' : $('f_type').value), bit: !bitArea && bit ? $('f_bit').value : '',
     order: bitArea || bit ? '' : $('f_order').value,
     scale: bitArea || bit ? 1 : $('f_scale').value, offset: bitArea || bit ? 0 : $('f_offset').value,
