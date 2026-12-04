@@ -44,7 +44,7 @@
       </select>
       <button type="button" class="btn btn-tool btn-xs" onclick="refExport('{{ current.id }}')">Export CSV</button>
       <form action="/references/tables/{{ current.id }}/delete" method="post" style="display:inline"
-            onsubmit="return confirm('Delete table {{ current.name }} with all {{ total_rows }} rows?\n\nThis cannot be undone.')">
+            data-confirm="Delete table {{ current.name }} with all {{ total_rows }} rows?&#10;&#10;This cannot be undone.">
         <button class="btn btn-danger btn-xs">Delete table</button>
       </form>
     </span>
@@ -310,7 +310,7 @@ async function refComment(id, btn) {
 async function refDelete(id, btn) {
   const row = document.getElementById('ref-' + id);
   const when = row.querySelector('time') ? row.querySelector('time').textContent : '';
-  if (!confirm(`Delete the row from ${when}?\n\nThis cannot be undone.`)) return;
+  if (!await confirmDialog(`Delete the row from ${when}?\n\nThis cannot be undone.`)) return;
   const resp = await fetch(`/references/entries/${id}/delete`, {method: 'POST'});
   if (resp.ok) row.remove(); else alert('Delete failed');
 }
@@ -323,7 +323,7 @@ function refTriggerUi() {
 
 async function refDeleteEvent(tableId, event) {
   const n = document.querySelectorAll(`.ref-table tbody tr[data-event="${event}"]`).length;
-  if (!confirm(`Delete event ${event} with all its ${n} rows?\n\nThis cannot be undone.`)) return;
+  if (!await confirmDialog(`Delete event ${event} with all its ${n} rows?\n\nThis cannot be undone.`)) return;
   const resp = await fetch(`/references/tables/${tableId}/events/${event}/delete`, {method: 'POST'});
   if (resp.ok) location.reload(); else alert('Delete failed');
 }

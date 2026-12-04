@@ -318,7 +318,7 @@ const KIND = {value: ['value', 'badge-mode', 'Read-only: the signal’s latest v
 let editId = null, editKind = 'value';
 
 async function tile(action, name) {
-  if (action === 'remove' && !confirm('Remove this tile? Its function is switched off; the settings are kept and come back when you add the tile again.')) return;
+  if (action === 'remove' && !await confirmDialog('Remove this tile? Its function is switched off; the settings are kept and come back when you add the tile again.')) return;
   const r = await post('/outputs/tiles', {[action]: name});
   if (r.ok) location.reload();
 }
@@ -341,7 +341,7 @@ async function srvToggle(cb) {
   srvShow(await r.json());
 }
 async function mwToggle(cb) {
-  if (cb.checked && !confirm('Start writing to the Modbus devices?')) { cb.checked = false; return; }
+  if (cb.checked && !await confirmDialog('Start writing to the Modbus devices?')) { cb.checked = false; return; }
   const r = await post('/outputs/writes/settings', {enabled: cb.checked});
   if (!r.ok) { cb.checked = !cb.checked; return; }
   const d = await r.json();
@@ -395,7 +395,7 @@ async function ptToggle(cb) {
 }
 async function ptAll(on) {
   const vis = visible(), filtered = vis.length < PTS.length;
-  if (!vis.length || !confirm(`${on ? 'Publish' : 'Stop publishing'} ${filtered ? 'the ' + vis.length + ' shown' : 'all ' + PTS.length} entries?`)) return;
+  if (!vis.length || !await confirmDialog(`${on ? 'Publish' : 'Stop publishing'} ${filtered ? 'the ' + vis.length + ' shown' : 'all ' + PTS.length} entries?`)) return;
   const ids = vis.map(tr => tr.dataset.id);
   const r = await post('/outputs/points/all', {enabled: on, ids: filtered ? ids : []});
   if (!r.ok) return;
@@ -404,7 +404,7 @@ async function ptAll(on) {
 }
 async function ptDelete(id) {
   const p = PTS.find(x => x.id === id);
-  if (!confirm(`Delete ${p.label} from the register map?`)) return;
+  if (!await confirmDialog(`Delete ${p.label} from the register map?`)) return;
   await post(`/outputs/points/${id}/delete`);
   PTS.splice(PTS.indexOf(p), 1); render();
 }
@@ -546,7 +546,7 @@ async function wrToggle(cb) {
 }
 async function wrAll(on) {
   const vis = wrVisible(), filtered = vis.length < WRS.length;
-  if (!vis.length || !confirm(`${on ? 'Write' : 'Stop writing'} ${filtered ? 'the ' + vis.length + ' shown' : 'all ' + WRS.length} entries?`)) return;
+  if (!vis.length || !await confirmDialog(`${on ? 'Write' : 'Stop writing'} ${filtered ? 'the ' + vis.length + ' shown' : 'all ' + WRS.length} entries?`)) return;
   const ids = vis.map(tr => tr.dataset.id);
   const r = await post('/outputs/writes/all', {enabled: on, ids: filtered ? ids : []});
   if (!r.ok) return;
@@ -554,7 +554,7 @@ async function wrAll(on) {
 }
 async function wrDelete(id) {
   const w = WRS.find(x => x.id === id);
-  if (!confirm(`Stop writing ${w.label} to ${w.device} and delete the entry?`)) return;
+  if (!await confirmDialog(`Stop writing ${w.label} to ${w.device} and delete the entry?`)) return;
   await post(`/outputs/writes/${id}/delete`);
   WRS.splice(WRS.indexOf(w), 1); wrRender();
 }

@@ -40,7 +40,7 @@
         <button class="btn btn-ghost btn-xs">{{ 'Disable' if srv.enabled else 'Enable' }}</button>
       </form>
       <form action="/config/servers/{{ srv.id }}/delete" method="post" style="display:inline"
-            onsubmit="return confirm('Remove this server together with its subscriptions / registers?')">
+            data-confirm="Remove this server together with its subscriptions / registers?">
         <button class="btn btn-danger btn-xs">Remove</button>
       </form>
     </span>
@@ -115,7 +115,7 @@
             <td class="mono text-sm">{{ tag.value }}</td>
             <td>
               <form action="/config/servers/{{ srv.id }}/static-tags/{{ loop.index0 }}/delete" method="post" style="display:inline"
-                    onsubmit="return confirm('Remove the static tag {{ tag.key | e }} = {{ tag.value | e }}?')">
+                    data-confirm="Remove the static tag {{ tag.key | e }} = {{ tag.value | e }}?">
                 <button class="btn btn-ghost btn-xs" style="color:var(--red)">✕</button>
               </form>
             </td>
@@ -156,7 +156,7 @@
             <td class="mono text-sm">{{ prefix }}</td>
             <td>
               <form action="/config/servers/{{ srv.id }}/name-strip-prefixes/{{ loop.index0 }}/delete" method="post" style="display:inline"
-                    onsubmit="return confirm('Remove the name strip prefix {{ prefix | e }}?')">
+                    data-confirm="Remove the name strip prefix {{ prefix | e }}?">
                 <button class="btn btn-ghost btn-xs" style="color:var(--red)">✕</button>
               </form>
             </td>

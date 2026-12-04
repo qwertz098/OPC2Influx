@@ -64,7 +64,7 @@
               <button class="btn btn-ghost btn-xs">{{ 'Disable' if t.enabled else 'Enable' }}</button>
             </form>
             <form action="/config/sqlite/{{ t.id }}/delete" method="post" style="display:inline"
-                  onsubmit="return confirm('Remove this SQLite target?')">
+                  data-confirm="Remove this SQLite target?">
               <button class="btn btn-danger btn-xs">Remove</button>
             </form>
           </div>

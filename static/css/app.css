@@ -52,6 +52,18 @@ body { font-family: var(--font); font-size: 14px; color: var(--text); background
 .nav-divider { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
 
 /* --- Layout --- */
+/* Confirmation dialog (confirmDialog() in app.js) */
+.confirm-dlg {
+  border: 1px solid var(--border); border-radius: 8px; padding: 20px; max-width: 460px; width: calc(100% - 32px);
+  background: var(--surface); color: var(--text, inherit); box-shadow: 0 12px 40px rgba(0, 0, 0, .25);
+  margin: auto; inset: 0;        /* centred: the page's reset takes the dialog's own margin away */
+}
+.confirm-dlg::backdrop { background: rgba(0, 0, 0, .4); }
+.confirm-dlg-text { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; }
+.confirm-dlg-more { margin: 0 0 8px; font-size: 13px; color: var(--text-muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow-y: auto; }
+.confirm-dlg-more:empty { display: none; }
+.confirm-dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
 /* Digits of equal width everywhere: a number that changes keeps its length */
 body { font-variant-numeric: tabular-nums; }
 .main-content { padding: 24px; max-width: 1400px; margin: 0 auto; }
@@ -544,8 +556,11 @@ tr[id^="edit-"]:empty { display: none; }
 .mv-addr { font-family: var(--mono); font-size: 12px; text-align: right; }
 .mv-hexaddr { font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
 .mv-val { text-align: right; font-size: 13px; white-space: nowrap; border-radius: 3px; padding: 0 4px; }
-.mv-val.mv-changed { animation: mv-flash 1.5s ease-out; }
-@keyframes mv-flash { from { background: var(--accent); color: #fff; } to { background: transparent; } }
+.mv-val.mv-changed { animation: mv-flash 1s ease-out; }
+@keyframes mv-flash {      /* a soft tint that fades, the number stays readable */
+  from { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  to { background: transparent; }
+}
 .mv-fmt { width: 100%; font-size: 11px; padding: 1px 2px; border: 1px solid transparent; background: transparent; color: var(--text-muted); border-radius: 3px; }
 .mv-fmt:hover, .mv-fmt:focus { border-color: var(--border); }
 .mv-fmt.mv-own { color: var(--accent); border-color: var(--border); }

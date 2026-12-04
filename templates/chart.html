@@ -247,8 +247,8 @@ function removeSignal(key) {
   updatePlaceholder();
 }
 
-function unselectAll() {
-  if (!confirmUnselect(selectedSignals.size)) return;
+async function unselectAll() {
+  if (!await confirmUnselect(selectedSignals.size)) return;
   // Stop a running chart first — otherwise the poll timer keeps running and
   // the toolbar stays in its "Running…" state with no signals selected.
   if (running) clearCharting();

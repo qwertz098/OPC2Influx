@@ -63,7 +63,7 @@
           <td><div class="actions">
             <button type="button" class="btn btn-ghost btn-xs" onclick="mbEdit('{{ r.id }}')">Edit</button>
             <form action="/config/servers/{{ srv.id }}/registers/{{ r.id }}/delete" method="post" style="display:inline"
-                  onsubmit="return confirm('Delete register {{ r.display_name | e }}?')">
+                  data-confirm="Delete register {{ r.display_name | e }}?">
               <button class="btn btn-danger btn-xs">Delete</button>
             </form>
           </div></td>
@@ -235,19 +235,19 @@ async function mbBulk(path, body) {
 async function mbIntervalAll(sel) {
   const ms = sel.value, label = sel.options[sel.selectedIndex].text, t = mbTargets();
   sel.value = '';
-  if (!ms || !t.count || !confirm(`Read ${t.what} every ${label}?`)) return;
+  if (!ms || !t.count || !await confirmDialog(`Read ${t.what} every ${label}?`)) return;
   if (await mbBulk('interval', {interval_ms: +ms, ids: t.ids})) location.reload();
 }
 async function mbDeleteAll() {
   const t = mbTargets();
-  if (!t.count || !confirm(`Delete ${t.what} of this server?\n\nThis cannot be undone. Export them first if you may need them again. Data already in InfluxDB stays.`)) return;
+  if (!t.count || !await confirmDialog(`Delete ${t.what} of this server?\n\nThis cannot be undone. Export them first if you may need them again. Data already in InfluxDB stays.`)) return;
   if (await mbBulk('delete-all', {ids: t.ids})) location.reload();
 }
 async function mbAll(on) {
   const vis = mbVisible(), all = document.querySelectorAll('#mbRows tr[data-id]').length;
   const filtered = vis.length < all;
   const what = filtered ? `the ${vis.length} shown registers` : `all ${all} registers`;
-  if (!vis.length || !confirm(`${on ? 'Read' : 'Stop reading'} ${what}?`)) return;
+  if (!vis.length || !await confirmDialog(`${on ? 'Read' : 'Stop reading'} ${what}?`)) return;
   const r = await fetch(`${MB_URL}/all`, {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({enabled: on, ids: filtered ? vis.map(tr => tr.dataset.id) : []})});
   if (!r.ok) { mbShowMsg('Saving failed', true); return; }

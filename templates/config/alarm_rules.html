@@ -48,7 +48,7 @@
             <button class="btn btn-ghost btn-xs">{{ 'Disable' if rule.enabled else 'Enable' }}</button>
           </form>
           <form action="/config/alarm-rules/{{ rule.id }}/delete" method="post" style="display:inline"
-                onsubmit="return confirm('Delete this alarm rule?')">
+                data-confirm="Delete this alarm rule?">
             <button class="btn btn-danger btn-xs">Delete</button>
           </form>
         </div></td>

@@ -52,7 +52,7 @@
           {% for tag in all_tags.values() %}
           {% set on = tag.id in f.tag_ids %}
           <form action="/config/dynamic-folders/{{ f.id }}/toggle-tag/{{ tag.id }}" method="post" style="display:inline"
-                onsubmit="return confirm('{{ 'Switch off' if on else 'Switch on' }} tag {{ tag.name }} for all {{ managed_counts.get(f.id, 0) }} subscriptions of this folder{{ '' if on else ' and the ones it finds later' }}?')">
+                data-confirm="{{ 'Switch off' if on else 'Switch on' }} tag {{ tag.name }} for all {{ managed_counts.get(f.id, 0) }} subscriptions of this folder{{ '' if on else ' and the ones it finds later' }}?">
             <button class="btn btn-xs tag-pill {{ 'tag-pill--active' if on else 'tag-pill--inactive' }}"
                     title="{{ tag.key }}{% if not tag.is_dynamic %}={{ tag.static_value }}{% endif %}">
               {% if tag.is_dynamic %}<em>{{ tag.short_name }}</em>{% else %}{{ tag.short_name }}{% endif %}
@@ -94,13 +94,18 @@
 {% endif %}
 
 <script>
+// Two questions in a row, then the form is sent (returns false: it submits itself)
 function confirmDynDelete(form, count) {
-  if (!confirm('Remove this dynamic folder watcher?')) return false;
-  if (count > 0) {
-    var del = confirm('Also delete the ' + count + ' managed subscription(s)?');
-    form.querySelector('[name=delete_subs]').value = del ? '1' : '0';
-  }
-  return true;
+  (async () => {
+    if (!await confirmDialog('Remove this dynamic folder watcher?')) return;
+    if (count > 0) {
+      const del = await confirmDialog({text: 'Delete the ' + count + ' managed subscription(s) too?',
+                                       more: 'Cancel keeps them as manual subscriptions.', ok: 'Delete them', danger: true});
+      form.querySelector('[name=delete_subs]').value = del ? '1' : '0';
+    }
+    form.submit();
+  })();
+  return false;
 }
 </script>
 
@@ -124,13 +129,13 @@ function confirmDynDelete(form, count) {
     {% set manual_count = subscriptions | length - dyn_count %}
     {% if dyn_count %}
     <form action="/subscriptions/delete-all-dynamic" method="post" style="display:inline"
-          onsubmit="return confirm('Delete all {{ dyn_count }} dynamically managed subscriptions?\n\nNote: enabled folder watchers will re-create them on their next rescan — remove or disable the watchers first if they should stay gone.')">
+          data-confirm="Delete all {{ dyn_count }} dynamically managed subscriptions?&#10;&#10;Note: enabled folder watchers will re-create them on their next rescan — remove or disable the watchers first if they should stay gone.">
       <button class="btn btn-danger btn-sm">Delete dynamic ({{ dyn_count }})</button>
     </form>
     {% endif %}
     {% if manual_count %}
     <form action="/subscriptions/delete-all-manual" method="post" style="display:inline"
-          onsubmit="return confirm('Delete all {{ manual_count }} manual subscriptions?\n\nThis cannot be undone.')">
+          data-confirm="Delete all {{ manual_count }} manual subscriptions?&#10;&#10;This cannot be undone.">
       <button class="btn btn-danger btn-sm">Delete manual ({{ manual_count }})</button>
     </form>
     {% endif %}
@@ -267,7 +272,7 @@ async function bulkTag(action) {
   if (!ids.length) { msg.textContent = 'No subscriptions shown.'; return; }
   const name = sel.options[sel.selectedIndex].text;
   const verb = {on: 'Switch on', off: 'Switch off', remove: 'Remove'}[action];
-  if (!confirm(`${verb} tag ${name} for ${ids.length} subscription${ids.length === 1 ? '' : 's'}?`)) return;
+  if (!await confirmDialog(`${verb} tag ${name} for ${ids.length} subscription${ids.length === 1 ? '' : 's'}?`)) return;
   msg.textContent = 'Saving…'; msg.style.color = '';
   try {
     const resp = await fetch('/subscriptions/bulk-tag', {method: 'POST', headers: {'Content-Type': 'application/json'},

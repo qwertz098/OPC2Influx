@@ -43,6 +43,18 @@
 
 <div id="toast" class="toast" aria-live="polite"></div>
 
+{# One confirmation dialog for the whole app, opened by confirmDialog() in app.js #}
+<dialog id="confirmDlg" class="confirm-dlg" aria-labelledby="confirmDlgText">
+  <form method="dialog">
+    <p id="confirmDlgText" class="confirm-dlg-text"></p>
+    <p id="confirmDlgMore" class="confirm-dlg-more"></p>
+    <div class="confirm-dlg-actions">
+      <button type="submit" value="cancel" class="btn btn-ghost btn-sm" id="confirmDlgCancel">Cancel</button>
+      <button type="submit" value="ok" class="btn btn-primary btn-sm" id="confirmDlgOk">OK</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="/static/js/app.js?v={{ app_version }}" defer></script>
 </body>
 </html>

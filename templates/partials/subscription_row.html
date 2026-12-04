@@ -45,7 +45,7 @@
         <button class="btn btn-ghost btn-xs">{{ 'Disable' if sub.enabled else 'Enable' }}</button>
       </form>
       <form action="/subscriptions/{{ sub.id }}/delete" method="post" style="display:inline"
-            onsubmit="return confirm('Delete this subscription?')">
+            data-confirm="Delete this subscription?">
         <button class="btn btn-danger btn-xs">Delete</button>
       </form>
     </div>
