@@ -22,7 +22,7 @@
   <div class="card-header" style="display:flex;align-items:center;justify-content:space-between">
     <span>Stale subscriptions</span>
     <form action="/subscriptions/delete-stale" method="post"
-          onsubmit="return confirm('Delete {{ n_stale }} stale subscription{% if n_stale != 1 %}s{% endif %}?')">
+          data-confirm="Delete {{ n_stale }} stale subscription{% if n_stale != 1 %}s{% endif %}?">
       {% for entry in stale %}
       <input type="hidden" name="sub_id" value="{{ entry.sub.id }}">
       {% endfor %}
@@ -51,7 +51,7 @@
           <td><span class="badge badge-error badge-wrap">{{ entry.reason }}</span></td>
           <td>
             <form action="/subscriptions/delete-stale" method="post" style="display:inline"
-                  onsubmit="return confirm('Delete this subscription?')">
+                  data-confirm="Delete this subscription?">
               <input type="hidden" name="sub_id" value="{{ entry.sub.id }}">
               <button class="btn btn-danger btn-xs">Delete</button>
             </form>

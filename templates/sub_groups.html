@@ -38,7 +38,7 @@
         </td>
         <td>
           <form action="/subscription-groups/{{ group.id }}/delete" method="post" style="display:inline"
-                onsubmit="return confirm('Delete group and all its subscriptions?')">
+                data-confirm="Delete group and all its subscriptions?">
             <button class="btn btn-danger btn-xs">Delete</button>
           </form>
         </td>

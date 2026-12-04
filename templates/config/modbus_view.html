@@ -224,7 +224,7 @@ async function mvAdd() {
 async function mvDelete(id) {
   const seg = mvSegs.find(s => s.id === id);
   const what = (seg.name ? seg.name + ': ' : '') + MV_AREAS[seg.area][2] + ' ' + (seg.start + mvBase) + ' – ' + (seg.start + seg.count - 1 + mvBase);
-  if (!confirm(`Remove the block ${what}?\n\nIts formats of single registers go with it.`)) return;
+  if (!await confirmDialog(`Remove the block ${what}?\n\nIts formats of single registers go with it.`)) return;
   await mvPost('/' + id + '/delete', {});
   mvSegs = mvSegs.filter(s => s.id !== id);
   delete mvData[id];

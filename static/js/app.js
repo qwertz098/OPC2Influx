@@ -483,14 +483,14 @@ function renderHistoryLevels(form) {
     write(read());
     markMissing();
   };
-  box.onclick = e => {
+  box.onclick = async e => {
     const list = read();
     if (e.target.closest('[data-remove]')) {
       list.splice(+e.target.closest('tr').dataset.level, 1);
     } else if (e.target.closest('[data-add]')) {
       list.push({name: '', resN: '1', resU: 'h', keepN: '', keepU: '', since: ''});
     } else if (e.target.closest('[data-suggest]')) {
-      if (list.length && !confirm('Replace the levels in the table by the suggestion?')) return;
+      if (list.length && !await confirmDialog('Replace the levels in the table by the suggestion?')) return;
       list.length = 0;
       list.push({name: 'medium', resN: '1', resU: 'm', keepN: '365', keepU: 'd', since: ''},
                 {name: 'archive', resN: '15', resU: 'm', keepN: '', keepU: '', since: ''});
@@ -595,7 +595,7 @@ async function initHistoryBuckets(btn, targetId) {
   const msg = form.querySelector('[data-detect-msg]');
   const text = form.elements['history_buckets'].value.trim();
   if (!text) { msg.textContent = 'Add the levels first (+ Add level, or Suggestion).'; return; }
-  if (!confirm('Create these buckets and their downsampling tasks in InfluxDB, where they do not exist yet?\n\n' +
+  if (!await confirmDialog('Create these buckets and their downsampling tasks in InfluxDB, where they do not exist yet?\n\n' +
                text + '\n\nExisting buckets and tasks are left as they are.')) return;
   btn.disabled = true;
   msg.textContent = 'Creating …';
@@ -723,3 +723,47 @@ function keepWidths(elements) {
   });
 }
 window.keepWidths = keepWidths;
+
+// ─── Confirmation dialog ──────────────────────────────────────────────────────
+// confirmDialog('Delete x?') or confirmDialog({text, more, ok, danger}) → Promise<boolean>.
+// Replaces window.confirm: a <dialog> of the page, so it looks like the app and
+// also shows where the browser suppresses its own dialogs.
+// The first paragraph is the question; text after a blank line is the explanation.
+// Deleting / removing / stopping is "danger": red button named after the action,
+// and Cancel has the focus.
+const CONFIRM_DANGER = /^(delete|remove|stop|unselect|discard|clear|overwrite|this will overwrite)\b/i;
+function confirmDialog(options) {
+  const o = typeof options === 'string' ? {text: options} : {...options};
+  const dlg = document.getElementById('confirmDlg');
+  if (!dlg || !dlg.showModal) return Promise.resolve(window.confirm(o.text));
+  let [text, ...rest] = String(o.text || '').split(/\n\s*\n/);
+  const more = o.more !== undefined ? o.more : rest.join('\n\n');
+  const danger = o.danger !== undefined ? o.danger : CONFIRM_DANGER.test(text);
+  const verb = (text.match(/^[A-Za-z]+/) || ['OK'])[0];
+  const okBtn = document.getElementById('confirmDlgOk');
+  document.getElementById('confirmDlgText').textContent = text;
+  document.getElementById('confirmDlgMore').textContent = more;
+  okBtn.textContent = o.ok || (danger && !/^this$/i.test(verb) ? verb : 'OK');
+  okBtn.className = 'btn btn-sm ' + (danger ? 'btn-danger' : 'btn-primary');
+  return new Promise(resolve => {
+    dlg.returnValue = 'cancel';
+    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), {once: true});
+    dlg.showModal();
+    (danger ? document.getElementById('confirmDlgCancel') : okBtn).focus();
+  });
+}
+window.confirmDialog = confirmDialog;
+
+// <form data-confirm="…"> or a submit button with data-confirm: ask, then submit.
+document.addEventListener('submit', e => {
+  const form = e.target, btn = e.submitter;
+  const text = (btn && btn.dataset.confirm) || form.dataset.confirm;
+  if (!text || form._confirmed) { form._confirmed = false; return; }
+  e.preventDefault();
+  e.stopPropagation();
+  confirmDialog(text).then(yes => {
+    if (!yes) return;
+    form._confirmed = true;
+    if (form.requestSubmit) form.requestSubmit(btn || undefined); else form.submit();
+  });
+}, true);

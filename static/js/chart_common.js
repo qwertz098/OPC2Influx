@@ -292,8 +292,8 @@ function setToggle(id, on) {
   if (el) el.classList.toggle('active', !!on);
 }
 
-function confirmUnselect(n) {
-  return n > 0 && confirm(`Remove all ${n} signal${n === 1 ? '' : 's'} from the chart?`);
+async function confirmUnselect(n) {
+  return n > 0 && await confirmDialog(`Remove all ${n} signal${n === 1 ? '' : 's'} from the chart?`);
 }
 
 // Saved views: dropdown, Load / delete / embed buttons. Uses the page's setStatus().
@@ -331,7 +331,7 @@ async function deleteSelectedView() {
   const sel = document.getElementById('loadViewSel');
   const id = sel.value;
   if (!id) return;
-  if (!confirm('Delete view "' + (sel.options[sel.selectedIndex]?.text || id) + '"?')) return;
+  if (!await confirmDialog('Delete view "' + (sel.options[sel.selectedIndex]?.text || id) + '"?')) return;
   try {
     await fetch('/chart/configs/' + id + '/delete', {method: 'POST'});
     await _refreshViewDropdown();

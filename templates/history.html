@@ -657,8 +657,8 @@ function removeSignal(key) {
   loadAll();
 }
 
-function unselectAll() {
-  if (!confirmUnselect(selectedSignals.size)) return;
+async function unselectAll() {
+  if (!await confirmUnselect(selectedSignals.size)) return;
   document.querySelectorAll('.chart-var-checkbox:checked').forEach(cb => { cb.checked = false; });
   selectedSignals.clear();
   multipliers.clear();

@@ -69,7 +69,7 @@
               <button class="btn btn-ghost btn-xs">{{ 'Disable' if r.enabled else 'Enable' }}</button>
             </form>
             <form action="/config/reports/{{ r.id }}/delete" method="post" style="display:inline"
-                  onsubmit="return confirm('Delete report {{ r.name }}?')">
+                  data-confirm="Delete report {{ r.name }}?">
               <button class="btn btn-danger btn-xs">Delete</button>
             </form>
           </div></td>
