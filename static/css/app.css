@@ -418,6 +418,9 @@ body.side-split-dragging { cursor: col-resize; user-select: none; }
 .save-confirm { animation: save-fade 2.5s ease forwards; }
 
 
+/* Inline edit form under a table row: one look on every page */
+.edit-panel { padding: 10px 12px; background: var(--panel); }
+
 /* Hide empty inline-edit rows (InfluxDB / SQLite config tables) */
 tr[id^="edit-"]:empty { display: none; }
 

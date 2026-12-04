@@ -1,6 +1,5 @@
 <td colspan="7" style="padding: 0;">
-  <div class="card" style="margin: 4px 0; border-radius: 6px;">
-    <div class="card-body">
+  <div class="edit-panel">
       {% if error %}
       <div class="alert alert-warn mb-3">
         <strong>Could not read current retention from InfluxDB:</strong> {{ error }}
@@ -42,5 +41,4 @@
         </div>
       </form>
     </div>
-  </div>
 </td>

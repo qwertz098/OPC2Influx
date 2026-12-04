@@ -210,3 +210,26 @@ async def test_alerts_page_renders_history_fields(async_client):
     r = await async_client.get("/config/alerts")
     assert "Value history: 10 s before" in r.text
     assert r.status_code == 200 and 'name="history_enabled"' in r.text and 'id="histSubList"' in r.text
+
+
+@pytest.mark.asyncio
+async def test_rule_edit_forms_show_the_signal_name_not_its_id(async_client):
+    c = async_client
+    r = await c.post("/config/servers", data={"protocol": "modbus", "display_name": "D", "mb_host": "10.0.0.1"},
+                     follow_redirects=False)
+    sid = (await c.post(r.headers["location"], json={"name": "Boiler_Temp", "address": "0", "type": "uint16"})).json()["id"]
+    await c.post("/config/alarm-rules", data={"subscription_id": sid, "condition": ">", "threshold": "1"})
+    await c.post("/config/stale-watchdog", data={"subscription_id": sid, "window_seconds": "60"})
+    await c.post("/config/alarm-rules", data={"subscription_id": "gone", "condition": ">", "threshold": "1"})
+    page = (await c.get("/config/alerts")).text
+    import re
+    rule_ids = re.findall(r"alarm-rules/([0-9a-f]+)/edit|alarmRuleEdit\('([0-9a-f]+)'\)", page)
+    ids = [a or b for a, b in rule_ids]
+    forms = [(await c.get(f"/config/alarm-rules/{i}/edit")).text for i in dict.fromkeys(ids)]
+    assert len(forms) == 2
+    good = next(f for f in forms if "Boiler_Temp" in f)
+    assert 'value="Boiler_Temp · ' in good and f'name="subscription_id" value="{sid}"' in good
+    assert any("gone (subscription missing)" in f for f in forms)
+    stale_id = re.search(r"stale-watchdog/([0-9a-f]+)/", page).group(1)
+    stale = (await c.get(f"/config/stale-watchdog/{stale_id}/edit")).text
+    assert 'value="Boiler_Temp · ' in stale and f'name="subscription_id" value="{sid}"' in stale

@@ -1,11 +1,16 @@
-<div class="card mb-2 mt-1" id="alarm-edit-{{ rule.id }}" style="margin-left:1rem">
-  <div class="card-body" style="padding:.75rem">
-    <form action="/config/alarm-rules/{{ rule.id }}/update" method="post">
+<div class="edit-panel" id="alarm-edit-{{ rule.id }}">
+    <form action="/config/alarm-rules/{{ rule.id }}/update" method="post" onsubmit="return subPickValid(this)">
       <div class="form-row" style="gap:.5rem;flex-wrap:wrap;align-items:flex-end">
         <div class="form-group" style="flex:2;min-width:200px">
           <label class="form-label">Signal</label>
-          <input class="input" type="text" name="subscription_id" list="subs-datalist"
-                 value="{{ rule.subscription_id }}" required>
+          {% set _s = subscriptions | selectattr('id', 'equalto', rule.subscription_id) | first %}
+          <input class="input" type="text"
+                 value="{% if _s %}{{ (_s.display_name or _s.node_id) ~ ' · ' ~ _s.influxdb.measurement ~ '.' ~ _s.influxdb.field_name }}{% else %}{{ rule.subscription_id }} (subscription missing){% endif %}"
+                 placeholder="Type to search subscriptions…"
+                 oninput="subPickTyped(this)" onfocus="this.select(); subPickFilter(this, '')"
+                 onblur="setTimeout(closeSubDd,150)" onkeydown="subPickKey(event, this)"
+                 autocomplete="off" required>
+          <input type="hidden" name="subscription_id" value="{{ rule.subscription_id }}">
         </div>
         <div class="form-group" style="flex:0 0 90px">
           <label class="form-label">Condition</label>
@@ -56,4 +61,3 @@
       </div>
     </form>
   </div>
-</div>

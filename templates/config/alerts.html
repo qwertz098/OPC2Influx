@@ -419,6 +419,64 @@ function subKeyNav(e) {
   else if (e.key === 'Enter' && _subActive >= 0) { e.preventDefault(); pickSub(items[_subActive]); return; }
   items.forEach((it, i) => { hiSub(it, i === _subActive); if (i === _subActive) it.scrollIntoView({block:'nearest'}); });
 }
+// Signal field of the edit forms (rule and stale rule): shows the signal's name,
+// the id travels in the hidden field next to it. Uses the dropdown of the add form.
+let _pickInput = null;
+function subPickFilter(inp, text) {
+  _pickInput = inp;
+  const dd = document.getElementById('sub-dropdown');
+  _subActive = -1;
+  const lower = text.toLowerCase();
+  const matches = _SUBS.filter(s => s.label.toLowerCase().includes(lower)).slice(0, 60);
+  if (!matches.length) { dd.style.display = 'none'; return; }
+  dd.innerHTML = '';
+  for (const s of matches) {
+    const el = document.createElement('div');
+    el.className = 'sub-dd-item';
+    el.dataset.id = s.id;
+    el.textContent = s.label;
+    el.style.cssText = 'padding:6px 10px;cursor:pointer;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    el.onmousedown = () => subPickSet(el);
+    el.onmouseover = () => hiSub(el, true);
+    el.onmouseout = () => hiSub(el, false);
+    dd.appendChild(el);
+  }
+  const rect = inp.getBoundingClientRect();
+  dd.style.top = (rect.bottom + window.scrollY + 2) + 'px';
+  dd.style.left = rect.left + 'px';
+  dd.style.width = rect.width + 'px';
+  dd.style.display = 'block';
+}
+// Typed text is no choice yet: the old signal must not be saved under a new text
+function subPickTyped(inp) {
+  inp.nextElementSibling.value = '';
+  subPickFilter(inp, inp.value);
+}
+function subPickSet(el) {
+  if (!_pickInput) return;
+  _pickInput.value = el.textContent;
+  _pickInput.nextElementSibling.value = el.dataset.id;
+  _pickInput.setCustomValidity('');
+  closeSubDd();
+}
+function subPickKey(e, inp) {
+  const dd = document.getElementById('sub-dropdown');
+  const items = [...dd.querySelectorAll('.sub-dd-item')];
+  if (e.key === 'Escape') { dd.style.display = 'none'; return; }
+  if (e.key === 'ArrowDown') { e.preventDefault(); _subActive = Math.min(_subActive + 1, items.length - 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); _subActive = Math.max(_subActive - 1, 0); }
+  else if (e.key === 'Enter' && dd.style.display !== 'none' && _subActive >= 0) { e.preventDefault(); _pickInput = inp; subPickSet(items[_subActive]); return; }
+  else return;
+  items.forEach((it, i) => { hiSub(it, i === _subActive); if (i === _subActive) it.scrollIntoView({block:'nearest'}); });
+}
+function subPickValid(form) {
+  const hidden = form.querySelector('input[type=hidden][name=subscription_id]');
+  if (hidden.value) return true;
+  const inp = hidden.previousElementSibling;
+  inp.setCustomValidity('Select a signal from the list');
+  inp.reportValidity();
+  return false;
+}
 function validateSubId() {
   if (!document.getElementById('sub-id-hidden').value) {
     document.getElementById('sub-display').setCustomValidity('Select a signal from the list');
