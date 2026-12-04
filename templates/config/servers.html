@@ -39,7 +39,7 @@
         <button class="btn btn-ghost btn-xs">{{ 'Disable' if srv.enabled else 'Enable' }}</button>
       </form>
       <form action="/config/servers/{{ srv.id }}/delete" method="post" style="display:inline"
-            onsubmit="return confirm('Remove this server?')">
+            onsubmit="return confirm('Remove this server together with its subscriptions / registers?')">
         <button class="btn btn-danger btn-xs">Remove</button>
       </form>
     </span>

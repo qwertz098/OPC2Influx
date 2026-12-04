@@ -39,7 +39,8 @@ def _chart_page(request: Request, state: RuntimeState, history: bool):
     strip_prefixes = {s.id: s.name_strip_prefixes for s in state.config.servers.servers}
     server_names = {s.id: s.display_name for s in state.config.servers.servers}
     subscriptions = sorted(
-        state.config.subscriptions.subscriptions,
+        # without the leftovers of a removed server (Subscriptions > Check for stale deletes them)
+        (s for s in state.config.subscriptions.subscriptions if s.server_id in server_names),
         key=lambda s: (server_names.get(s.server_id, ""), s.display_name or s.node_id),
     )
     stripped_measurements = {

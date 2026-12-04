@@ -250,3 +250,26 @@ async def test_chart_browse_tree_leaves_modbus_servers_out(async_client):
     assert 'id="chart-srv-ua"' in both and 'id="chart-srv-mb"' not in both
     assert "Modbus registers are in the list above." in both
     assert "Browse Servers" not in only_modbus
+
+
+@pytest.mark.asyncio
+async def test_removing_a_server_removes_its_subscriptions_and_lists_skip_leftovers(async_client):
+    import app.main as main_mod
+    from app.config import ServerConfig, SubscriptionConfig
+
+    cfg = main_mod.app.state.runtime.config
+    old_servers, old_subs = cfg.servers.servers, cfg.subscriptions.subscriptions
+    try:
+        cfg.servers.servers = [ServerConfig(id="gone1", display_name="OldPlc", protocol="modbus",
+                                            endpoint_url="modbus-tcp://127.0.0.1:1", enabled=False)]
+        cfg.subscriptions.subscriptions = [
+            SubscriptionConfig(server_id="gone1", node_id="hr1", display_name="KeptUntilRemoved"),
+            SubscriptionConfig(server_id="nosuch", node_id="hr2", display_name="LeftoverSignal"),
+        ]
+        page = (await async_client.get("/chart")).text
+        assert "KeptUntilRemoved" in page and "LeftoverSignal" not in page     # leftover of an older removal
+        resp = await async_client.post("/config/servers/gone1/delete")
+        assert resp.status_code == 303
+        assert [s.display_name for s in cfg.subscriptions.subscriptions] == ["LeftoverSignal"]
+    finally:
+        cfg.servers.servers, cfg.subscriptions.subscriptions = old_servers, old_subs

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Opc2Influx{% endblock %}
 
+{% block main_class %}main-wide{% endblock %}
 {% block content %}
 <div class="page-header" style="margin-bottom:.5rem">
   <h1>Live Chart</h1>
@@ -475,7 +476,7 @@ function getOrInitChart() {
   if (!chart) {
     chart = echarts.init(document.getElementById('chart-area'));
     chart.on('finished', () => placeYInputs(chart, {L: 0, R: usesRightAxis(selectedSignals) ? 1 : null}));
-    window.addEventListener('resize', () => chart.resize());
+    followSize(chart, document.getElementById('chart-area'));
   }
   return chart;
 }
@@ -622,9 +623,8 @@ function buildLegend() {
     row.appendChild(swatch);
 
     // Signal name
-    const nameEl = document.createElement('span');
-    nameEl.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.82rem';
-    nameEl.textContent = sigLabel(sig);
+    const nameEl = legendName(sigLabel(sig));
+    nameEl.style.fontSize = '.82rem';
     row.appendChild(nameEl);
 
     // Y axis of this signal: left or right
