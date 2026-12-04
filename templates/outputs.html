@@ -635,6 +635,6 @@ if ($('srvBadge')) srvShow({{ status | tojson }});
 if ($('ptRows')) render();
 if ($('wrRows')) wrRender();
 refresh();
-setInterval(refresh, 2000);
+setInterval(() => { if (!document.hidden) refresh(); }, 2000);
 </script>
 {% endblock %}

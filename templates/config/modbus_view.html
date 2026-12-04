@@ -292,7 +292,7 @@ async function mvSetFormat(id, address, sel) {
 function mvRate(seg) { return seg.every_ms || +$('mvEvery').value; }
 
 async function mvTick() {
-  if (mvPaused || mvBusy || !mvSegs.length) return;
+  if (mvPaused || mvBusy || !mvSegs.length || document.hidden) return;      // a tab nobody looks at does not load the device
   const now = Date.now();
   // only the blocks whose own time has come (50 ms tolerance for the timer)
   const due = mvSegs.filter(s => now - (mvReadAt[s.id] || 0) >= mvRate(s) - 50);
