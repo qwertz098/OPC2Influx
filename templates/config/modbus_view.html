@@ -30,9 +30,12 @@
         <option value="1" {% if srv.modbus.address_base == 1 %}selected{% endif %}>1</option>
       </select></label>
     <span class="text-sm text-muted" id="mvState"></span>
-    <span class="text-xs text-muted" style="margin-left:auto;max-width:640px">
+    <span class="text-xs text-muted" style="margin-left:auto">Not recorded</span>
+    <button type="button" class="info-btn" aria-label="Info" aria-expanded="false">i</button>
+    <span class="info-text text-xs text-muted" hidden>
       For commissioning: the blocks are read only while this page is open and are <strong>not recorded</strong>
       (no subscription, nothing in InfluxDB). Area, start and length apply as soon as you change them.
+      Click a value of a holding register or coil to <strong>write</strong> a new one to the device (asks first){% if not srv.enabled %}; <strong>this server is disabled, so writing is off</strong>{% endif %}.
       Float is the register together with the next one ({{ srv.modbus.order }}).</span>
   </div>
 </div>
@@ -83,7 +86,7 @@ function mvBlockHtml(seg) {
     rows += `<div class="mv-row" data-i="${i}">
       <span class="mv-addr" title="Protocol address ${a} (0-based)">${shown}</span>
       <span class="mv-hexaddr">${shown.toString(16).toUpperCase().padStart(4, '0')}h</span>
-      <span class="mv-val mono">—</span>
+      <span class="mv-val mono ${MV_WRITABLE.includes(seg.area) ? 'mv-write' : ''}" ${MV_WRITABLE.includes(seg.area) ? `title="Click to write a value to the device" onclick="mvEdit('${seg.id}', ${a}, this)"` : ''}>—</span>
       ${seg.bits ? '' : `<select class="mv-fmt ${own ? 'mv-own' : ''}" title="Format of this register" onchange="mvSetFormat('${seg.id}', ${a}, this)">
         <option value="">${esc(MV_FORMATS.get(seg.format))} ·</option>${mvOptions(MV_FORMATS, own || '')}</select>`}
     </div>`;
@@ -135,6 +138,7 @@ function mvPaint(seg, mark) {
   const before = mvLast[seg.id];
   card.querySelectorAll('.mv-row').forEach(row => {
     const i = +row.dataset.i, cell = row.querySelector('.mv-val');
+    if (cell.querySelector('input')) return;        // a value is being typed here
     const text = mvFormat(seg, i, d);
     if (cell.textContent !== text) cell.textContent = text;
     if (mark && before && before[i] !== undefined && before[i] !== null && before[i] !== d.values[i]) {
@@ -178,6 +182,49 @@ async function mvChange(id, patch) {
   } catch (e) {
     mvBlockError(id, e.message);
   }
+}
+
+// Click on a value of a holding register / coil: type a new one, Enter asks and writes it
+const MV_WRITABLE = {{ 'true' if srv.enabled else 'false' }} ? ['holding', 'coil'] : [];   // a disabled server is not written to
+function mvEdit(id, address, cell) {
+  if (cell.querySelector('input')) return;
+  const seg = mvSegs.find(s => s.id === id);
+  const old = cell.textContent === '—' ? '' : cell.textContent;
+  const inp = document.createElement('input');
+  inp.className = 'mv-inp mono';
+  inp.value = old;
+  inp.setAttribute('inputmode', 'text');
+  inp.setAttribute('autocomplete', 'off');
+  let done = false;
+  const close = () => { if (done) return; done = true; cell.textContent = old; mvPaint(seg, false); };
+  inp.onkeydown = async e => {
+    if (e.key === 'Escape') { close(); return; }
+    if (e.key !== 'Enter') return;
+    const value = inp.value.trim();
+    if (value === '' || value === old) { close(); return; }
+    done = true;                                   // the dialog takes the focus: no close on blur
+    const fmt = seg.bits ? '' : MV_FORMATS.get(seg.formats[String(address)] || seg.format);
+    const what = seg.bits ? `coil ${address + mvBase}` : `holding register ${address + mvBase}` + (fmt === 'Float' ? ` and ${address + mvBase + 1} (float)` : '');
+    const ok = await confirmDialog(`Write ${value} to ${what}?\n\nThe value goes to the device at once and can change what the machine does.`);
+    cell.textContent = old;
+    if (ok) {
+      try {
+        const d = await mvPost(`/${id}/write`, {address, value});
+        mvData[id] = d.data;
+        mvBlockError(id, '');
+        document.querySelector('#mv-' + id + ' .mv-msg').hidden = true;
+      } catch (err) {
+        mvBlockError(id, err.message);
+        return;
+      }
+    }
+    mvPaint(seg, true);
+  };
+  inp.onblur = close;
+  cell.textContent = '';
+  cell.appendChild(inp);
+  inp.focus();
+  inp.select();
 }
 
 // Start as typed (decimal or 0x…), counted from mvBase

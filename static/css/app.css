@@ -543,6 +543,44 @@ tr[id^="edit-"]:empty { display: none; }
 /* Modbus register page */
 .mb-table td.num, .mb-table th.num { text-align: right; }
 .mb-table td { vertical-align: middle; }
+/* Register list: the table fills the card and the browser shares the free room
+   among all columns. Everything is left-aligned, so the room shows as an even gap
+   after each column instead of one big hole before a right-aligned one. The value
+   has a minimum width so that a number changing its length moves nothing. */
+.mb-table.mb-compact th, .mb-table.mb-compact td { padding-left: 12px; padding-right: 12px; }
+.mb-table.mb-compact th.num, .mb-table.mb-compact td.num { text-align: left; }
+.mb-table.mb-compact .mb-val, .mb-table.mb-compact th:nth-last-child(2) { min-width: calc(14ch + 24px); }
+.mb-table.mb-compact th:first-child, .mb-table.mb-compact td:first-child,
+.mb-table.mb-compact th:last-child, .mb-table.mb-compact td:last-child { width: 1%; }   /* checkbox, buttons: no share */
+.card-header .actions { flex-wrap: wrap; }     /* a row of tool buttons wraps instead of running out of the card */
+
+/* Phone: no table that scrolls sideways. Each register is a block of two lines:
+   checkbox, name and value, below them register, type, scale, unit, interval and the buttons. */
+@media (max-width: 760px) {
+  .mb-table.mb-compact, .mb-table.mb-compact tbody { display: block; width: 100%; }
+  .mb-table.mb-compact thead { display: none; }
+  .mb-table.mb-compact tr[data-id] {
+    display: grid; grid-template-columns: 28px repeat(4, minmax(0, auto)) minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px;
+    align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border);
+  }
+  .mb-table.mb-compact tr[data-id] td {
+    padding: 0; border: 0; width: auto; min-width: 0; max-width: none; background: none;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .mb-table.mb-compact tr[data-id] td:nth-child(1) { grid-area: 1 / 1 / 3 / 2; }
+  .mb-table.mb-compact tr[data-id] td:nth-child(2) { grid-area: 1 / 2 / 2 / 7; font-weight: 600; }
+  .mb-table.mb-compact tr[data-id] td.mb-val { grid-area: 1 / 7; text-align: right; min-width: 9ch; }
+  .mb-table.mb-compact tr[data-id] td:nth-child(3) { grid-area: 2 / 2; }
+  .mb-table.mb-compact tr[data-id] td:nth-child(4) { grid-area: 2 / 3; }
+  .mb-table.mb-compact tr[data-id] td:nth-child(5) { grid-area: 2 / 4; }
+  .mb-table.mb-compact tr[data-id] td:nth-child(6) { grid-area: 2 / 5; }
+  .mb-table.mb-compact tr[data-id] td:nth-child(7) { grid-area: 2 / 6; }
+  .mb-table.mb-compact tr[data-id] td:nth-child(9) { grid-area: 2 / 7; }
+  .mb-table.mb-compact tr[data-id] td:nth-child(n+3):nth-child(-n+7) { font-size: 12px; color: var(--text-muted); }
+  .mb-table.mb-compact tr[data-id][hidden] { display: none; }      /* filtered out */
+  .mb-table.mb-compact tr:not([data-id]) { display: block; }
+  .mb-table.mb-compact tr:not([data-id]) td { display: block; }
+}
 /* Modbus register view: block header with live fields, registers flow into columns */
 .mv-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mv-head label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
@@ -550,8 +588,8 @@ tr[id^="edit-"]:empty { display: none; }
 .mv-msg { padding: 6px 16px; color: var(--bad); }
 .mv-grid { columns: 320px; column-gap: 24px; padding: 8px 16px 12px; }
 .mv-row {
-  display: grid; grid-template-columns: 52px 52px 1fr 68px; align-items: center; column-gap: 8px;   /* fixed: no jumping */
-  break-inside: avoid; padding: 1px 0; border-bottom: 1px solid var(--border); min-height: 26px;
+  display: grid; grid-template-columns: 52px 52px 1fr 68px; align-items: baseline; column-gap: 8px;   /* fixed: no jumping */
+  break-inside: avoid; padding: 1px 0; border-bottom: 1px solid var(--border); min-height: 26px; line-height: 24px;
 }
 .mv-addr { font-family: var(--mono); font-size: 12px; text-align: right; }
 .mv-hexaddr { font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
@@ -605,3 +643,83 @@ input.input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; 
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::before { transform: translateX(16px); }
 .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- Responsive: phone ---------------------------------------------------- */
+/* Menu button of the navbar and the "More" button of a tool row: phone only */
+.nav-toggle, .more-btn { display: none; }
+.more-menu, .more-items { display: contents; }
+
+@media (max-width: 760px) {
+  .main-content { padding: 12px; }
+  .page-header { margin-bottom: 12px; }
+  .card-header { flex-wrap: wrap; }
+  .card-body:has(> table) { overflow-x: auto; }  /* a wide table scrolls inside its card, not the page */
+  .help-content table { display: block; overflow-x: auto; }
+  .status-grid { grid-template-columns: 1fr; gap: 12px; }
+  .form-row { flex-wrap: wrap; }
+  .form-row > .form-group { flex: 1 1 140px !important; min-width: 0 !important; }
+  /* iOS zooms into a field whose text is smaller than 16px */
+  .input, .select:not(.select-sm), textarea { font-size: 16px; }
+
+  /* Navbar: the links open as a list below the bar */
+  .navbar { padding: 0 12px; }
+  .nav-toggle {
+    display: inline-flex; align-items: center; justify-content: center; margin-left: auto;
+    width: 40px; height: 36px; font-size: 20px; line-height: 1; cursor: pointer;
+    background: none; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius);
+  }
+  .nav-current { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .navbar-links {
+    display: none; position: absolute; top: 52px; left: 0; right: 0;
+    flex-direction: column; align-items: stretch; gap: 0; padding: 8px;
+    max-height: calc(100vh - 52px); overflow-y: auto;
+    background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 8px 20px rgba(0,0,0,.18);
+  }
+  .navbar.open .navbar-links { display: flex; }
+  .navbar-links .nav-link { padding: 11px 12px; font-size: 15px; margin-left: 0 !important; }
+  .navbar-links .nav-divider { width: auto; height: 1px; margin: 4px 0; }
+
+  /* Chart / History: signal list above the chart instead of beside it */
+  .side-split { grid-template-columns: minmax(0, 1fr); }
+  .side-split-handle { display: none; }
+
+  /* Tool row: the less used actions open as a sheet from the bottom */
+  .more-menu { display: inline-block; }
+  .more-btn { display: inline-flex; }
+  .more-items {
+    display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 300;
+    flex-direction: column; gap: 6px; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+    background: var(--surface); border-top: 1px solid var(--border); border-radius: 12px 12px 0 0;
+    box-shadow: 0 0 0 100vmax rgba(0,0,0,.4);
+  }
+  .more-menu.open .more-items { display: flex; }
+  .more-items > .btn, .more-items > .select { width: 100% !important; max-width: none; justify-content: center; padding: 10px 12px; font-size: 15px; }
+}
+@media (min-width: 761px) { .nav-current { display: none; } }
+/* Register view on a phone: the fields of a block as a tidy two-column form, label above field */
+@media (max-width: 760px) {
+  .mv-head { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; align-items: end; }
+  .mv-head label { display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
+  .mv-head .input, .mv-head .select { width: 100% !important; max-width: none !important; }
+  .mv-head > .input, .mv-head > label:first-of-type { grid-column: 1 / -1; }       /* name, mode */
+  .mv-head .mv-step .btn { padding: 6px 14px; }
+  .mv-head > .btn-danger { justify-self: end; }
+  .mv-grid { padding: 8px 10px 12px; }
+}
+
+/* (i): a longer explanation that opens on click (app.js), instead of standing on the page all the time */
+.info-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  width: 20px; height: 20px; padding: 0; border-radius: 50%; cursor: pointer; vertical-align: middle;
+  font: italic 700 12px/1 Georgia, serif; color: var(--accent); background: none; border: 1.5px solid var(--accent);
+}
+.info-btn[aria-expanded="true"] { background: var(--accent); color: var(--surface); }
+.info-text { flex: 1 1 100%; display: block; max-width: 720px; margin-top: 6px; line-height: 1.5; }
+.info-text[hidden] { display: none; }
+
+/* Register view: values that can be written (holding registers, coils) */
+.mv-val.mv-write { cursor: pointer; }
+.mv-val.mv-write:hover { outline: 1px solid var(--border); }
+.mv-inp { width: 100%; min-width: 0; box-sizing: border-box; text-align: right; font-size: 13px; padding: 0 2px;
+  border: 1px solid var(--accent); border-radius: 3px; background: var(--surface); color: var(--text); }
+@media (max-width: 760px) { .mv-inp { font-size: 16px; } }

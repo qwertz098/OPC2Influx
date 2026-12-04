@@ -203,6 +203,23 @@ class ModbusManager:
         else:
             await client.write_registers(unit, address, [int(v) for v in values], mode)
 
+    async def write_raw(self, srv: ServerConfig, unit: int, area: str, address: int, values: list) -> None:
+        """Write over the running connection, or a short-lived one if the server
+        is disabled / not connected (Register view, commissioning)."""
+        client = self._clients.get(srv.id)
+        if client is not None and client.connected:
+            return await self.write(srv.id, unit, area, address, values)
+        host, port = parse_endpoint(srv.endpoint_url)
+        tmp = ModbusTcpClient(host, port, timeout=max(0.2, srv.modbus.timeout_ms / 1000))
+        try:
+            await tmp.connect()
+            if area == "coil":
+                await tmp.write_coils(unit, address, [bool(v) for v in values], srv.modbus.write_function)
+            else:
+                await tmp.write_registers(unit, address, [int(v) for v in values], srv.modbus.write_function)
+        finally:
+            await tmp.close()
+
     async def read_raw(self, srv: ServerConfig, unit: int, function: int, address: int, count: int) -> list:
         """One read over the running connection, or a short-lived one if the
         server is disabled / not connected (register editor preview)."""

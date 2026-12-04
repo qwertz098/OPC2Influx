@@ -713,7 +713,16 @@ document.addEventListener('htmx:afterSettle', () => localizeTimes());
 // that has been wide once keeps that width, so the layout around it stands still.
 // Call after writing the texts: all widths are read first, then set (one layout).
 function keepWidths(elements) {
-  const list = [...elements].filter(el => el && el.isConnected);
+  const all = [...elements].filter(el => el && el.isConnected);
+  // A table cell is as wide as its column, not as its text: keep the longest text instead
+  all.filter(el => el.tagName === 'TD').forEach(el => {
+    const n = el.textContent.trim().length;
+    if (n > (el._keptChars || 0)) {
+      el._keptChars = n;
+      el.style.minWidth = `calc(${n}ch + 16px)`;
+    }
+  });
+  const list = all.filter(el => el.tagName !== 'TD');
   const widths = list.map(el => Math.ceil(el.getBoundingClientRect().width));
   list.forEach((el, i) => {
     if (widths[i] > (el._keptWidth || 0)) {
@@ -767,3 +776,47 @@ document.addEventListener('submit', e => {
     if (form.requestSubmit) form.requestSubmit(btn || undefined); else form.submit();
   });
 }, true);
+
+// Phone: menu button of the navbar and "More" sheet of a tool row (.more-menu).
+// A click outside, on a link / button inside or Escape closes them.
+document.addEventListener('click', e => {
+  const nav = document.querySelector('.navbar');
+  if (nav) {
+    const btn = e.target.closest('.nav-toggle');
+    const open = btn ? !nav.classList.contains('open') : false;
+    nav.classList.toggle('open', open);
+    nav.querySelector('.nav-toggle')?.setAttribute('aria-expanded', open);
+  }
+  const more = e.target.closest('.more-btn');
+  document.querySelectorAll('.more-menu.open').forEach(m => {
+    if (more && m.contains(more)) return;
+    if (e.target.closest('.more-items select')) return;      // choosing in a select keeps the sheet open
+    m.classList.remove('open');
+  });
+  if (more) more.closest('.more-menu').classList.toggle('open');
+});
+document.addEventListener('change', e => { e.target.closest?.('.more-menu.open')?.classList.remove('open'); });
+// A tap beside the open sheet only closes it: it must not reach the button that lies under the dimmed page
+document.addEventListener('click', e => {
+  const open = document.querySelector('.more-menu.open');
+  if (!open || open.contains(e.target)) return;
+  open.classList.remove('open');
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('.more-menu.open, .navbar.open').forEach(m => m.classList.remove('open'));
+});
+
+// (i) button: shows / hides the explanation that follows it (.info-text; the next
+// one in the same container, or the next sibling of the button's paragraph)
+document.addEventListener('click', e => {
+  const b = e.target.closest('.info-btn');
+  if (!b) return;
+  let t = b.nextElementSibling;
+  while (t && !t.classList.contains('info-text')) t = t.nextElementSibling;
+  if (!t) { t = b.parentElement.nextElementSibling; if (!t?.classList.contains('info-text')) return; }
+  t.hidden = !t.hidden;
+  b.setAttribute('aria-expanded', !t.hidden);
+});

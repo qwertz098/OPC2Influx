@@ -20,6 +20,9 @@
            oninput="mbFilter()">
     <span class="text-sm text-muted" id="mbCount"></span>
     <span class="actions" style="margin-left:auto">
+      <span class="more-menu">
+      <button type="button" class="btn btn-tool btn-xs more-btn" aria-label="More actions">&#8943; More</button>
+      <span class="more-items">
       <button type="button" class="btn btn-tool btn-xs" onclick="mbAll(true)" title="Read all (shown) registers">All on</button>
       <button type="button" class="btn btn-tool btn-xs" onclick="mbAll(false)" title="Read none of the (shown) registers">All off</button>
       <select class="select select-sm" id="mbIntervalAll" style="width:auto" onchange="mbIntervalAll(this)"
@@ -36,24 +39,25 @@
       <button type="button" class="btn btn-tool btn-xs" onclick="mbPasteOpen()" title="Paste a register table, e.g. from an AI or a spreadsheet">Paste list</button>
       <input type="file" id="mbImport" accept=".csv,text/csv" hidden onchange="mbImportCsv(this)">
       <button type="button" class="btn btn-danger btn-xs" onclick="mbDeleteAll()" title="Delete all (shown) registers">Delete all</button>
+      </span></span>
       <button type="button" class="btn btn-primary btn-xs" onclick="mbEdit(null)">+ Register</button>
     </span>
   </div>
   <div class="card-body" style="padding:0">
     <div id="mbMsg" class="text-sm" style="padding:6px 16px" hidden></div>
     <div style="overflow-x:auto">
-    <table class="table fit-table mb-table">
+    <table class="table fit-table mb-table mb-compact">
       <thead><tr>
         <th title="Read this register">On</th><th>Name</th><th>Register</th><th>Type</th>
         <th class="num">Scale / offset</th><th class="num">Unit</th><th class="num">Interval</th>
-        <th class="num">Value</th><th></th>
+        <th class="num">Value</th><th>Actions</th>
       </tr></thead>
       <tbody id="mbRows">
         {% for r in regs %}{% set m = r.modbus %}
         <tr data-id="{{ r.id }}" data-text="{{ (r.display_name ~ ' ' ~ r.node_id ~ ' ' ~ areas[m.area][2] ~ ' ' ~ (('bit ' ~ m.bit) if m.bit is not none else m.data_type)) | lower }}"
             class="{% if not r.enabled %}opacity-50{% endif %}">
           <td><input type="checkbox" class="mb-on" {% if r.enabled %}checked{% endif %} onchange="mbToggle(this)"></td>
-          <td class="ellipsis" style="max-width:260px" title="{{ r.display_name }}{% if r.influxdb.measurement != r.display_name %}&#10;measurement {{ r.influxdb.measurement }}{% endif %}">{{ r.display_name }}</td>
+          <td class="ellipsis" title="{{ r.display_name }}{% if r.influxdb.measurement != r.display_name %}&#10;measurement {{ r.influxdb.measurement }}{% endif %}">{{ r.display_name }}</td>
           <td class="mono text-sm" title="{{ areas[m.area][2] }} {{ m.address }} (0-based){% if srv.modbus.address_base %} = {{ m.address + 1 }} counted from 1{% endif %}">{{ r.node_id.split(':')[0].split('*')[0].split('@')[0] }}</td>
           <td class="mono text-sm">{% if m.bit is not none %}bit {{ m.bit }}{% else %}{{ m.data_type }}{% endif %}{% if m.order and m.bit is none and m.data_type != 'bool' %} <span class="text-muted">{{ m.order }}</span>{% endif %}</td>
           <td class="num mono text-sm">{% if m.scale != 1 or m.offset != 0 %}×{{ '%g' % m.scale }}{% if m.offset %} {{ '%+g' % m.offset }}{% endif %}{% else %}<span class="text-muted">—</span>{% endif %}</td>
@@ -183,7 +187,9 @@
       <button type="button" class="btn btn-primary btn-xs" onclick="mbSave()">Save</button>
       <button type="button" class="btn btn-ghost btn-xs" onclick="document.getElementById('mbEditor').hidden = true; clearTimeout(mbLiveTimer)">Cancel</button>
     </div>
-    <p class="text-xs text-muted" style="margin:8px 0 0">Addresses are 0-based protocol addresses: holding register 40001 and
+    <p class="text-xs text-muted" style="margin:8px 0 0">A new register is <strong>not recorded</strong> until its box is ticked.
+      <button type="button" class="info-btn" aria-label="Info" aria-expanded="false">i</button></p>
+    <p class="info-text text-xs text-muted" hidden>Addresses are 0-based protocol addresses: holding register 40001 and
       input register 30001 are address 0, coil 00001 is coil 0. Registers that are close together are read in one request.
       <strong>A new register is not recorded yet:</strong> tick its box in the first column (or <em>All on</em>) to read it
       continuously. From then on its values go to InfluxDB / SQLite like OPC UA subscriptions and can be used in alarms,
