@@ -112,3 +112,13 @@ def minimal_state(tmp_config_dir):
         alerts=AlertsConfig(),
     )
     return RuntimeState(config_dir=tmp_config_dir, config=config)
+
+
+@pytest.fixture(autouse=True)
+def _events_db(tmp_path, monkeypatch):
+    """Incidents and log warnings go to a temp events.db, never to ./data."""
+    from app import events_store
+    monkeypatch.setattr(events_store, "db_path", lambda: tmp_path / "events.db")
+    events_store._events.clear()
+    events_store._logs.clear()
+    yield

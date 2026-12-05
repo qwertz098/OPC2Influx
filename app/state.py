@@ -80,7 +80,13 @@ class RuntimeState:
     # Alarm rules just saved with quiet setup: rule id → when (see AlarmRuleChecker)
     alarm_quiet_setup: dict[str, datetime] = field(default_factory=dict)
 
-    def add_alarm(self, level: str, source: str, message: str, link: str = "") -> None:
+    def add_alarm(self, level: str, source: str, message: str, link: str = "",
+                  subject: str = "", incident: bool | None = None) -> None:
+        """An Event on the dashboard, also stored for the incident statistics.
+        subject: the rule or connection it is about (default: from source);
+        incident: counts in the statistics (default: level warning or error)."""
+        from app import events_store
+        events_store.add_event(level, source, subject or self._subject(source), message, incident)
         self.active_alarms.append(Alarm(
             timestamp=datetime.now(timezone.utc),
             level=level,
@@ -91,3 +97,13 @@ class RuntimeState:
         # Keep only the last 100 alarms
         if len(self.active_alarms) > 100:
             self.active_alarms = self.active_alarms[-100:]
+
+    def _subject(self, source: str) -> str:
+        """Display name for sources like "opcua:<server id>" or "influx:<target id>"."""
+        kind, _, oid = source.partition(":")
+        groups = {"opcua": self.config.servers.servers, "influx": self.config.influxdb.targets,
+                  "sqlite": self.config.sqlite.targets}.get(kind)
+        for item in groups or ():
+            if item.id == oid:
+                return item.display_name
+        return source

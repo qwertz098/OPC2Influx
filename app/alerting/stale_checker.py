@@ -89,7 +89,7 @@ class StaleValueChecker:
                 f"(window {rule.window_ms} ms)"
             )
 
-            state.add_alarm("warning", "stale", msg)
+            state.add_alarm("warning", "stale", msg, subject=label)
             logger.warning("Stale value: %s", msg)
 
             if state.alert_manager and rule.send_email:

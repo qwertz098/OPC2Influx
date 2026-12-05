@@ -160,7 +160,8 @@ class AlarmRuleChecker:
                 last_triggered[rule.id] = now
                 state.add_alarm("info", "alarm",
                                 f"{label}: condition already met when the rule was saved "
-                                f"({raw} {rule.condition} {rule.threshold}), no alert sent")
+                                f"({raw} {rule.condition} {rule.threshold}), no alert sent",
+                                subject=label)
                 continue
 
             # Track how long condition has been continuously True (alert delay)
@@ -191,7 +192,8 @@ class AlarmRuleChecker:
                     self.pending.add(rule.id)
                     state.add_alarm("info", "alarm",
                                     f"{label}: {raw} {rule.condition} {rule.threshold} again within "
-                                    f"the cooldown ({rule.cooldown_seconds} s), no alert sent")
+                                    f"the cooldown ({rule.cooldown_seconds} s), no alert sent",
+                                    subject=label, incident=True)
                 continue
             if rule.latch and was_active and rule.id not in self.pending:
                 continue  # already fired; wait for condition to clear
@@ -205,7 +207,7 @@ class AlarmRuleChecker:
             if rule.id in with_history:
                 await self._history_alarm(state, rule, label, msg, now)
                 continue
-            state.add_alarm("warning", "alarm", msg)
+            state.add_alarm("warning", "alarm", msg, subject=label)
             if state.alert_manager and rule.send_email:
                 await send_detached(self._tasks, state.alert_manager.send_alert(
                     key=f"alarm:{rule.id}",
@@ -232,7 +234,7 @@ class AlarmRuleChecker:
         except Exception as exc:
             hid = None
             logger.error("Alarm %s: storing the value history failed: %s", rule.id, exc)
-        state.add_alarm("warning", "alarm", msg, link=link)
+        state.add_alarm("warning", "alarm", msg, link=link, subject=label)
         self.busy.add(rule.id)
         task = asyncio.create_task(self._finish_history(
             state, rule.id, label, title, signals, rows, now, step, after, hid, rule.send_email))

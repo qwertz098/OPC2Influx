@@ -9,4 +9,60 @@
 {% include "partials/status_card.html" %}
 
 {% include "partials/alarms_card.html" %}
+
+<details id="inc-card" class="card mt-4" ontoggle="incToggle(this)">
+  <summary class="card-header">
+    <span>Incidents</span>
+    <span id="incTotal" class="text-muted text-xs" style="font-weight:400"></span>
+    <span class="inc-tools" onclick="event.stopPropagation()">
+      <span class="seg seg-toggle" id="incMode">
+        <button type="button" class="seg-btn active" data-v="count" title="Number of incidents per segment">Count</button>
+        <button type="button" class="seg-btn" data-v="raster" title="One dot per incident: segment on x, its time within the segment on y">Raster</button>
+      </span>
+      <select id="incZoom" class="input input-sm">
+        <option value="hour">Hours (48)</option>
+        <option value="day" selected>Days (31)</option>
+        <option value="week">Weeks (26)</option>
+        <option value="month">Months (12)</option>
+        <option value="year">Years (5)</option>
+      </select>
+    </span>
+  </summary>
+  <div id="incPicks" class="inc-picks"></div>
+  <div class="card-body">
+    <div id="incChart" style="height:300px"></div>
+    <p class="text-muted text-xs" style="margin:6px 0 0">Every warning and error under Events counts, and each time an alarm came back within its cooldown. Kept for 400 days. Times in this browser's time zone.</p>
+  </div>
+</details>
+
+<details id="log-card" class="card mt-4" ontoggle="logToggle(this)">
+  <summary class="card-header">
+    <span>Log</span>
+    <span class="text-muted text-xs" style="font-weight:400">last {{ log_max }} lines since the start, newest first</span>
+    <select id="logLevel" class="input input-sm" style="margin-left:auto;width:auto" onclick="event.stopPropagation()"
+            onchange="logLoad()">
+      <option value="info">All</option>
+      <option value="warning">Warnings and errors</option>
+      <option value="error">Errors</option>
+    </select>
+  </summary>
+  <div id="logBody" class="log-body"></div>
+</details>
+
+<script>
+let _logTimer = null;
+function logLoad() {
+  const lvl = document.getElementById('logLevel').value;
+  fetch('/dashboard/log?level=' + lvl).then(r => r.text()).then(html => {
+    document.getElementById('logBody').innerHTML = html;
+  });
+}
+function logToggle(d) {
+  clearInterval(_logTimer); _logTimer = null;
+  if (!d.open) { document.getElementById('logBody').innerHTML = ''; return; }
+  logLoad();
+  _logTimer = setInterval(() => { if (!document.hidden) logLoad(); }, 5000);
+}
+</script>
+<script src="/static/js/incidents.js?v={{ app_version }}"></script>
 {% endblock %}

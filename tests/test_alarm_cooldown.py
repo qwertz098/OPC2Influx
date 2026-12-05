@@ -77,3 +77,10 @@ def test_latch_alerts_at_once_after_the_cooldown(state):
     _run(state, checker, [5, 0, 0, 5])
     assert state.alert_manager.sent == ["Alarm: High", "Alarm: High"]
 
+
+def test_occurrences_within_the_cooldown_count_as_incidents(state):
+    from app import events_store as ES
+    _rule(state, latch=True, cooldown_seconds=60)
+    _run(state, RC.AlarmRuleChecker(), [5, 0, 5, 0, 5])
+    rows = list(ES._events)
+    assert [(r[3], r[5]) for r in rows] == [("High", 1)] * 3

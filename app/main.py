@@ -29,6 +29,7 @@ from app.alerting.rule_checker import AlarmRuleChecker
 from app.alerting.stale_checker import StaleValueChecker
 from app.opcua.folder_scanner import FolderScanner
 
+from app import log_buffer
 from app.routers import (
     dashboard, opcua_browser, subscriptions,
     server_config, influxdb_config, alerts_config,
@@ -40,6 +41,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+logging.getLogger().addHandler(log_buffer.buffer)   # Log card on the dashboard
 logger = logging.getLogger(__name__)
 
 
@@ -166,6 +168,8 @@ async def lifespan(app: FastAPI):
     state.modbus_writer = ModbusWriteService(state)
     _modbus_write_task = asyncio.create_task(state.modbus_writer.run(), name="modbus-write")
     _background.append(asyncio.create_task(StaleValueChecker().run(state), name="stale-watchdog"))
+    from app import events_store
+    _background.append(asyncio.create_task(events_store.run(), name="events-store"))
     from app.reports.scheduler import ReportScheduler
     _background.append(asyncio.create_task(ReportScheduler().run(state), name="report-scheduler"))
     from app.references.recorder import ReferenceRecorder

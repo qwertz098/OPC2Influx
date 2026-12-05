@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from app import events_store, log_buffer
 from app.dependencies import get_state
 from app.influxdb.size import bucket_sizes
 from app.state import RuntimeState
@@ -111,6 +113,7 @@ async def dashboard(request: Request, state: RuntimeState = Depends(get_state)):
         "sqlite_status": state.sqlite_status,
         "sqlite_total_rows": await _sqlite_total_rows(state),
         "sqlite_bytes_per_day": _sqlite_bytes_per_day(state),
+        "log_max": log_buffer.MAX_LINES,
     })
 
 
@@ -147,6 +150,58 @@ async def alarms_fragment(request: Request, state: RuntimeState = Depends(get_st
         "request": request,
         "active_alarms": state.active_alarms[-50:],
     })
+
+
+LOG_LEVELS = {"info": logging.INFO, "warning": logging.WARNING, "error": logging.ERROR}
+
+
+@router.get("/dashboard/log", response_class=HTMLResponse)
+async def log_fragment(request: Request, level: str = "info"):
+    """Newest log lines first, for the Log card (loaded only while it is open).
+    All levels: since the start, from memory. Warnings and errors: from
+    events.db, so they include the time before a restart."""
+    min_level = LOG_LEVELS.get(level, logging.INFO)
+    if min_level >= logging.WARNING:
+        await asyncio.to_thread(events_store.flush)
+        rows = await asyncio.to_thread(events_store.logs, min_level, log_buffer.MAX_LINES)
+        lines = [(n, text) for _, n, text in rows]
+    else:
+        lines = list(reversed(log_buffer.buffer.tail(min_level)))
+    return templates.TemplateResponse(request, "partials/log_lines.html", {
+        "request": request,
+        "lines": [(logging.getLevelName(n).lower(), text) for n, text in lines],
+        "total": len(log_buffer.buffer.lines),
+    })
+
+
+KIND_NAMES = {
+    "alarm": "Alarm rule", "stale": "Stale value", "opcua": "Server connection",
+    "influx": "InfluxDB", "sqlite": "SQLite", "smtp": "Email", "report": "Report",
+}
+
+
+@router.get("/dashboard/incidents")
+async def incidents(since: float = 0, subject: list[str] = Query(default=[])):
+    """Incidents since a unix time (the page works out the window in the
+    browser's time zone): times and subject indexes, oldest first."""
+    await asyncio.to_thread(events_store.flush)
+    rows = await asyncio.to_thread(events_store.points, since, subject)   # none chosen: all
+    rows.reverse()
+    names: dict[str, int] = {}
+    return {
+        "ts": [round(t) for t, _, _ in rows],
+        "s": [names.setdefault(sub, len(names)) for _, sub, _ in rows],
+        "subjects": list(names),
+        "truncated": len(rows) >= events_store.MAX_POINTS,
+    }
+
+
+@router.get("/dashboard/incident-subjects")
+async def incident_subjects():
+    """Rules and connections with incidents, for the event picker."""
+    await asyncio.to_thread(events_store.flush)
+    rows = await asyncio.to_thread(events_store.subjects)
+    return [{"name": s, "kind": KIND_NAMES.get(k, k), "n": n} for s, k, n in rows]
 
 
 @router.post("/dashboard/alarms/clear", response_class=HTMLResponse)

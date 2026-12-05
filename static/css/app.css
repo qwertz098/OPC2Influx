@@ -421,6 +421,35 @@ body.side-split-dragging { cursor: col-resize; user-select: none; }
 /* Inline edit form under a table row: one look on every page */
 .edit-panel { padding: 10px 12px; background: var(--panel); }
 
+/* Collapsible card (<details class="card">): the header is the summary */
+details.card > summary { cursor: pointer; list-style: none; user-select: none; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary::before { content: "\25B8"; color: var(--muted); }
+details.card[open] > summary::before { content: "\25BE"; }
+details.card:not([open]) > summary { border-bottom: 0; }
+
+/* Log card on the dashboard */
+.log-body { max-height: 420px; overflow: auto; }
+.log-lines { margin: 0; padding: 8px 12px; font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.log-warning { color: var(--warn, #b26b00); }
+.log-error, .log-critical { color: var(--bad); }
+
+/* Incidents card on the dashboard */
+.inc-tools { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-weight: 400; }
+.inc-tools select { width: auto; }
+.inc-picks { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--border); }
+.inc-pick { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px 2px 8px; font-size: 12px; }
+.inc-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.inc-x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; }
+.inc-x:hover { color: var(--fg); }
+.inc-picks select, .inc-search { width: 240px; max-width: 100%; }
+.inc-dd { position: relative; }
+.inc-dd-list { position: absolute; top: calc(100% + 2px); left: 0; z-index: 20; min-width: 260px; max-height: 260px; overflow: auto;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow); font-size: 12px; }
+.inc-dd-list > div { padding: 5px 10px; cursor: pointer; }
+.inc-dd-list > div.hl, .inc-dd-list > div:hover { background: var(--panel); }
+.inc-dd-list small { color: var(--muted); }
+
 /* Hide empty inline-edit rows (InfluxDB / SQLite config tables) */
 tr[id^="edit-"]:empty { display: none; }
 
