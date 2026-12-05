@@ -1,0 +1,2 @@
+{% if lines %}<pre class="log-lines">{% for lvl, text in lines %}<span class="log-{{ lvl }}">{{ text }}</span>
+{% endfor %}</pre>{% else %}<p class="text-muted" style="padding:16px">No log lines{% if total %} at this level{% endif %}.</p>{% endif %}

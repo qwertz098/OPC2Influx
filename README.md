@@ -64,6 +64,12 @@ The landing page shows a quick overview of the system state:
 - **InfluxDB Targets** — each target with write mode, row count, last write timestamp, and any errors.
 - **Activity** — number of active subscriptions and active alarms.
 - **Events** — recent system events (connections, errors, alarm triggers).
+- **Incidents** (collapsed) — incidents over time, for a chosen zoom: hours (48), days (31), weeks (26), months (12) or years (5).
+  - **Count**: incidents per segment as stacked bars.
+  - **Raster** (strip plot): one dot per incident, the segment on x and its time within the segment on y (e.g. day × time of day, month × day of month). Dots closer than a dot merge into one with the number beside it; hovering shows the exact times.
+  - Events: none chosen shows all (the 7 most frequent in colour, the rest as "Other"); pick one, add more with **+** (already chosen ones are not offered), remove one with ×. With more than 10 events the picker is a search field. A click on a legend entry hides that series.
+  - Counted are every warning and error under Events and each time an alarm came back within its cooldown. They are kept in `events.db` in the data directory for 400 days, written every 10 s. Times are shown in the browser's time zone.
+- **Log** (collapsed) — the newest log lines, newest first. *All* shows the last 1000 lines since the start (kept in memory); *Warnings and errors* and *Errors* come from `events.db` (the last 20 000 lines), so they include the time before a restart.
 
 Use the Dashboard to verify that all servers are connected and data is flowing to your storage targets.
 
@@ -608,7 +614,11 @@ The watchdog monitors the gap between data writes and triggers an email alert wh
 
 Define threshold conditions on any subscribed signal (e.g. `TotalPower_kW > 100`). When the condition becomes true the alarm activates; when it clears the alarm deactivates. Active alarms are shown on the Dashboard.
 
-**Quiet setup** (on by default): if the condition is already met when a rule is saved, edited or enabled, that counts as already reported, so setting up a rule does not send a mail right away. A latch rule alerts once the condition has cleared and comes back, a repeat rule after its cooldown. An entry under Events notes it. Without quiet setup the rule alerts at its first check.
+**Once (latch)** fires once when the condition becomes true and again only after it has cleared; without latch (**repeat**) the rule fires again every cooldown while the condition holds.
+
+**Cooldown** (both modes): after an alert the rule stays quiet for this many seconds, so a fault that comes and goes quickly (e.g. during commissioning) sends one alert instead of one per occurrence. Each occurrence within the cooldown is listed under Events without an alert; if the condition still holds when the cooldown is over, the alert follows then. Up to v0.1.16 the cooldown applied to repeat rules only.
+
+**Quiet setup** (on by default): if the condition is already met when a rule is saved, edited or enabled, that counts as already reported, so setting up a rule does not send a mail right away. The cooldown starts as with an alert: a latch rule alerts once the condition has cleared and comes back, a repeat rule while it holds, both after the cooldown. An entry under Events notes it. Without quiet setup the rule alerts at its first check.
 
 Email notifications for both Watchdog and Alarm Rules are sent via the SMTP config in **Settings** (see below).
 

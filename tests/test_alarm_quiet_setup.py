@@ -56,6 +56,7 @@ def test_latch_waits_until_condition_cleared_and_returns(state):
     assert "already met when the rule was saved" in state.active_alarms[-1].message
     state._values["sub"] = 0.0      # clears
     _tick(checker, state)
+    checker.last_triggered["r1"] -= timedelta(seconds=301)   # cooldown over
     state._values["sub"] = 5.0      # comes back → alert
     _tick(checker, state)
     assert state.alert_manager.sent == ["Alarm: High"]
