@@ -103,7 +103,7 @@ def test_event_listed_before_mail_and_no_new_alarm_while_collecting(state):
 
 
 def test_latch_needs_clear_after_post_run(state):
-    _rule(state)
+    _rule(state, cooldown_seconds=1)
     checker = RC.AlarmRuleChecker()
     _run(checker, state, 6, lambda i: state._live.update(t=99.0 if i >= 1 else 0.0))
     assert len(state.alert_manager.sent) == 1

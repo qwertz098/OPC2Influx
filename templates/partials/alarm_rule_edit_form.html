@@ -29,7 +29,7 @@
           <input class="input" type="text" name="name" value="{{ rule.name }}">
         </div>
         <div class="form-group" style="flex:0 0 120px">
-          <label class="form-label" title="Min. time before the same rule fires again">Cooldown (s)</label>
+          <label class="form-label" title="Min. time before the same rule fires again. If the condition comes back meanwhile, that is listed under Events without an alert; if it still holds when the time is over, the alert follows then.">Cooldown (s)</label>
           <input class="input input-sm" type="number" name="cooldown_seconds"
                  value="{{ rule.cooldown_seconds }}" min="1">
         </div>
@@ -47,7 +47,7 @@
             <input type="checkbox" name="send_email" value="true" {% if rule.send_email %}checked{% endif %}>
             Send email
           </label>
-          <label class="checkbox-label" style="margin-top:4px" title="If the condition is already met when you save (or enable) the rule, that counts as already reported: no alert now. Latch alerts once it has cleared and comes back, repeat after the cooldown.">
+          <label class="checkbox-label" style="margin-top:4px" title="If the condition is already met when you save (or enable) the rule, that counts as already reported: no alert now, the cooldown starts. Latch alerts once it has cleared and comes back, repeat while it holds.">
             <input type="checkbox" name="quiet_setup" value="true" {% if rule.quiet_setup %}checked{% endif %}>
             Quiet setup
           </label>

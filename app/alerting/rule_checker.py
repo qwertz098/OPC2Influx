@@ -74,6 +74,7 @@ class AlarmRuleChecker:
         self.last_triggered: dict[str, datetime] = {}
         self.condition_was_active: dict[str, bool] = {}   # latch: was condition True last tick
         self.condition_since: dict[str, datetime] = {}    # alert delay: when condition first became True
+        self.pending: set[str] = set()                     # came back within the cooldown, not yet alerted
         self.history = RingBuffer()                        # values before an alarm, per rule
         self.busy: set[str] = set()                        # rules collecting rows after an alarm
         self._tasks: set[asyncio.Task] = set()
@@ -169,6 +170,7 @@ class AlarmRuleChecker:
             else:
                 condition_since.pop(rule.id, None)
                 condition_was_active[rule.id] = False  # re-arm latch
+                self.pending.discard(rule.id)
                 continue
 
             # Alert delay: condition must hold for alert_delay_seconds before firing
@@ -177,18 +179,24 @@ class AlarmRuleChecker:
                 if (now - since).total_seconds() < rule.alert_delay_seconds:
                     continue
 
-            if rule.latch:
-                was_active = condition_was_active.get(rule.id, False)
-                condition_was_active[rule.id] = True
-                if was_active:
-                    continue  # already fired; wait for condition to clear
-            else:
-                condition_was_active[rule.id] = True
-                # Check cooldown
-                prev = last_triggered.get(rule.id)
-                if prev and (now - prev).total_seconds() < rule.cooldown_seconds:
-                    continue
+            # Cooldown applies to both modes: after an alert the rule stays
+            # quiet this long. A new occurrence meanwhile (condition came
+            # back) is listed under Events without an alert; if the condition
+            # still holds when the cooldown is over, the alert follows then.
+            was_active = condition_was_active.get(rule.id, False)
+            condition_was_active[rule.id] = True
+            prev = last_triggered.get(rule.id)
+            if prev and (now - prev).total_seconds() < rule.cooldown_seconds:
+                if not was_active:
+                    self.pending.add(rule.id)
+                    state.add_alarm("info", "alarm",
+                                    f"{label}: {raw} {rule.condition} {rule.threshold} again within "
+                                    f"the cooldown ({rule.cooldown_seconds} s), no alert sent")
+                continue
+            if rule.latch and was_active and rule.id not in self.pending:
+                continue  # already fired; wait for condition to clear
 
+            self.pending.discard(rule.id)
             last_triggered[rule.id] = now
             msg = f"{label}: {raw} {rule.condition} {rule.threshold}"
 

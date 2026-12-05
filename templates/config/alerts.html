@@ -79,7 +79,7 @@
             {% if rule.alert_delay_seconds %}{{ rule.alert_delay_seconds }} s{% else %}<span class="text-muted text-xs">—</span>{% endif %}
           </td>
           <td class="text-sm">
-            {% if rule.latch %}<span class="text-muted text-xs">—</span>{% else %}{{ rule.cooldown_seconds }} s{% endif %}
+            {{ rule.cooldown_seconds }} s
           </td>
           <td>
             {% if rule.latch %}
@@ -149,7 +149,7 @@
           <input class="input" type="text" name="name" placeholder="High temperature">
         </div>
         <div class="form-group" style="flex:0 0 120px">
-          <label class="form-label" title="Min. time before the same rule fires again">Cooldown (s)</label>
+          <label class="form-label" title="Min. time before the same rule fires again. If the condition comes back meanwhile, that is listed under Events without an alert; if it still holds when the time is over, the alert follows then.">Cooldown (s)</label>
           <input class="input input-sm" type="number" name="cooldown_seconds" value="300" min="1">
         </div>
         <div class="form-group" style="flex:0 0 100px">
@@ -165,7 +165,7 @@
             <input type="checkbox" name="send_email" value="true" checked>
             Send email
           </label>
-          <label class="checkbox-label" style="margin-top:4px" title="If the condition is already met when you save (or enable) the rule, that counts as already reported: no alert now. Latch alerts once it has cleared and comes back, repeat after the cooldown.">
+          <label class="checkbox-label" style="margin-top:4px" title="If the condition is already met when you save (or enable) the rule, that counts as already reported: no alert now, the cooldown starts. Latch alerts once it has cleared and comes back, repeat while it holds.">
             <input type="checkbox" name="quiet_setup" value="true" checked>
             Quiet setup
           </label>
@@ -174,7 +174,7 @@
       {% with h = None %}{% include "partials/alarm_history_fields.html" %}{% endwith %}
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">Add Rule</button>
-        <span class="info-icon" title="Every second the signal's latest polled value is compared with Value.&#10;&#10;Condition: &lt; less than · = equal · &gt; greater than · &lt;&gt; not equal&#10;Value: a number (e.g. 4.9) or true / false&#10;&#10;Bool signals count as 1 (true) and 0 (false).&#10;Alarm while true: = true, = 1, &gt; 0 or &lt;&gt; false&#10;Alarm while false: = false, = 0 or &lt; 1&#10;&#10;Delay: the condition must hold this long without a break before the alarm fires (0 = at once). Filters short spikes.&#10;Once (latch): fires once when the condition becomes true and again only after it has cleared. Cooldown is not used.&#10;Without latch (repeat): fires again every Cooldown seconds while the condition holds.&#10;Send email: also sends an email via the SMTP settings. Every alarm is listed under Events on the dashboard.&#10;Quiet setup: if the condition is already met when the rule is saved or enabled, no alert is sent for it; latch alerts again once it has cleared and comes back, repeat after the cooldown.&#10;Value history: the values of the alarm signal and further signals before and after the alarm are stored; the Event links to them (Values ›). With Send email they also go with the e-mail (table and CSV file), sent once the rows after the alarm are collected. Meanwhile the rule cannot fire again.&#10;&#10;No value yet (server offline, never polled): the rule does nothing."><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/><path d="M8 7.2v4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+        <span class="info-icon" title="Every second the signal's latest polled value is compared with Value.&#10;&#10;Condition: &lt; less than · = equal · &gt; greater than · &lt;&gt; not equal&#10;Value: a number (e.g. 4.9) or true / false&#10;&#10;Bool signals count as 1 (true) and 0 (false).&#10;Alarm while true: = true, = 1, &gt; 0 or &lt;&gt; false&#10;Alarm while false: = false, = 0 or &lt; 1&#10;&#10;Delay: the condition must hold this long without a break before the alarm fires (0 = at once). Filters short spikes.&#10;Once (latch): fires once when the condition becomes true and again only after it has cleared.&#10;Without latch (repeat): fires again every Cooldown seconds while the condition holds.&#10;Cooldown (both modes): after an alert the rule stays quiet this long, so a fault that comes and goes quickly (e.g. during commissioning) sends one alert, not one per occurrence. Each occurrence meanwhile is listed under Events; if the condition still holds when the cooldown is over, the alert follows then.&#10;Send email: also sends an email via the SMTP settings. Every alarm is listed under Events on the dashboard.&#10;Quiet setup: if the condition is already met when the rule is saved or enabled, no alert is sent for it and the cooldown starts; latch alerts again once it has cleared and comes back, repeat while it holds.&#10;Value history: the values of the alarm signal and further signals before and after the alarm are stored; the Event links to them (Values ›). With Send email they also go with the e-mail (table and CSV file), sent once the rows after the alarm are collected. Meanwhile the rule cannot fire again.&#10;&#10;No value yet (server offline, never polled): the rule does nothing."><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7.25" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/><path d="M8 7.2v4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
       </div>
     </form>
   </div>

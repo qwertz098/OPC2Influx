@@ -608,7 +608,11 @@ The watchdog monitors the gap between data writes and triggers an email alert wh
 
 Define threshold conditions on any subscribed signal (e.g. `TotalPower_kW > 100`). When the condition becomes true the alarm activates; when it clears the alarm deactivates. Active alarms are shown on the Dashboard.
 
-**Quiet setup** (on by default): if the condition is already met when a rule is saved, edited or enabled, that counts as already reported, so setting up a rule does not send a mail right away. A latch rule alerts once the condition has cleared and comes back, a repeat rule after its cooldown. An entry under Events notes it. Without quiet setup the rule alerts at its first check.
+**Once (latch)** fires once when the condition becomes true and again only after it has cleared; without latch (**repeat**) the rule fires again every cooldown while the condition holds.
+
+**Cooldown** (both modes): after an alert the rule stays quiet for this many seconds, so a fault that comes and goes quickly (e.g. during commissioning) sends one alert instead of one per occurrence. Each occurrence within the cooldown is listed under Events without an alert; if the condition still holds when the cooldown is over, the alert follows then. Up to v0.1.16 the cooldown applied to repeat rules only.
+
+**Quiet setup** (on by default): if the condition is already met when a rule is saved, edited or enabled, that counts as already reported, so setting up a rule does not send a mail right away. The cooldown starts as with an alert: a latch rule alerts once the condition has cleared and comes back, a repeat rule while it holds, both after the cooldown. An entry under Events notes it. Without quiet setup the rule alerts at its first check.
 
 Email notifications for both Watchdog and Alarm Rules are sent via the SMTP config in **Settings** (see below).
 
