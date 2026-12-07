@@ -67,6 +67,20 @@ def _release_version() -> str:
 
 _APP_RELEASE = _release_version()
 
+
+def running_as_root() -> bool:
+    """True when the process runs with user id 0 (Linux/Docker). Always False on Windows."""
+    geteuid = getattr(os, "geteuid", None)
+    return bool(geteuid) and geteuid() == 0
+
+
+ROOT_WARNING = (
+    "The application runs as root. In Docker it normally drops to the user \"app\"; "
+    "it stays root when APP_RUN_AS_ROOT=1 is set or when /config or /data cannot be "
+    "handed to that user (e.g. a read-only or NFS volume). Remove APP_RUN_AS_ROOT "
+    "or fix the volume permissions and restart the container."
+)
+
 # site_name: env var SITE_NAME overrides config (useful for Docker).
 # Resolved at startup; UI settings apply the config value when env var is absent.
 _SITE_NAME_ENV = os.environ.get("SITE_NAME", "").strip()
@@ -93,6 +107,7 @@ def _make_jinja_env(templates: Jinja2Templates) -> None:
     _all_template_envs.append(templates.env)
     templates.env.globals["app_version"] = _APP_VERSION
     templates.env.globals["app_release"] = _APP_RELEASE
+    templates.env.globals["running_as_root"] = running_as_root
     templates.env.globals["site_name"] = _SITE_NAME
     import re
     def slugify(value: str) -> str:
@@ -179,6 +194,8 @@ async def lifespan(app: FastAPI):
     state.folder_scanner = _scanner
 
     logger.info("OpcUA_2_InfluxDB started. Config dir: %s", config_dir)
+    if running_as_root():
+        logger.warning(ROOT_WARNING)
     yield
 
     # Shutdown
