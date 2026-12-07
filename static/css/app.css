@@ -762,3 +762,7 @@ input.input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; 
   .stack-table td[data-m="actions"] { order: 2; margin-left: auto; }
   .stack-table td[colspan] { flex: 1 1 100%; font-size: inherit; color: var(--text); }
 }
+
+/* Incidents chart: tall enough to tell close times apart */
+.inc-chart { height: 460px; }
+@media (max-width: 700px) { .inc-chart { height: 360px; } }

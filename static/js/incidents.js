@@ -9,7 +9,7 @@
                dark:  ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef']};
   const TOP = 7;               // colours; with no event chosen the rest is "Other"
   const SEARCH_FROM = 10;      // more events than this: the picker is a search field
-  const DOT = 8, MERGED = 12;  // dot sizes (px)
+  const DOT = 8, MERGED = 15, MERGED_BIG = 19;  // dot sizes (px); merged dots carry their count
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const p2 = n => String(n).padStart(2, '0');
@@ -190,9 +190,13 @@
         } else out.push({seg: p[0], y0: p[1], ySum: p[1], n: 1, first: p[2], last: p[2], name: p[3]});
       }
       return out.map(c => ({value: [c.seg, c.ySum / c.n, c.first, c.last, c.n, c.name],
-                            symbolSize: c.n > 1 ? MERGED : DOT,
+                            symbolSize: c.n < 2 ? DOT : c.n < 10 ? MERGED : MERGED_BIG,
                             label: {show: c.n > 1}}));
     };
+    // events side by side within a segment, so their dots and counts do not cover each other
+    const plotW = Math.max(50, el.clientWidth - 58 - 16);
+    const lane = Math.min(plotW / starts.length * 0.8 / Math.max(1, keys.length), MERGED_BIG + 2);
+    const offset = i => (i - (keys.length - 1) / 2) * lane;
     const cs = getComputedStyle(document.documentElement), v = k => cs.getPropertyValue(k).trim();
     const fg = v('--fg'), muted = v('--muted'), grid = v('--grid'), frame = v('--frame'), surface = v('--panel-raised');
     const t = ms => { const d = new Date(ms);
@@ -202,7 +206,7 @@
     chart.setOption({
       animation: false,
       grid: {left: pts ? 58 : 40, right: 16, top: GRID.top, bottom: GRID.bottom},
-      legend: {top: 0, left: 0, icon: pts ? 'circle' : 'roundRect', itemWidth: 10, itemHeight: 10,
+      legend: {type: 'scroll', top: 0, left: 0, right: 0, pageTextStyle: {color: muted}, icon: pts ? 'circle' : 'roundRect', itemWidth: 10, itemHeight: 10,
                textStyle: {color: fg}, formatter: k => `${k} (${totals[k]})`},
       tooltip: pts
         ? {trigger: 'item', backgroundColor: surface, borderColor: frame, textStyle: {color: fg},
@@ -220,8 +224,10 @@
         : {type: 'value', minInterval: 1, axisLabel: {color: muted}, splitLine: {lineStyle: {color: grid}}},
       series: keys.map((k, i) => pts
         ? {name: k, type: 'scatter', data: merge(per[k].raw),
+           symbolOffset: [offset(i), 0],
            itemStyle: {color: colourOf(k, i), borderColor: surface, borderWidth: 1.5},
-           label: {position: 'right', distance: 3, color: fg, fontSize: 10, formatter: p => p.value[4]}}
+           label: {position: 'inside', color: '#fff', fontSize: 9, fontWeight: 600,
+                   formatter: p => p.value[4] > 99 ? '99+' : p.value[4]}}
         : {name: k, type: 'bar', stack: 'n', data: per[k].counts, barMaxWidth: 28,
            itemStyle: {color: colourOf(k, i), borderColor: surface, borderWidth: 1,
                        borderRadius: i === last ? [4, 4, 0, 0] : 0}}),
