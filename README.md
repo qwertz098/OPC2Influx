@@ -68,7 +68,7 @@ The landing page shows a quick overview of the system state:
   - **Count**: incidents per segment as stacked bars.
   - **Raster** (strip plot): one dot per incident, the segment on x and its time within the segment on y (e.g. day × time of day, month × day of month). Dots closer than a dot merge into one with the number beside it; hovering shows the exact times.
   - Events: none chosen shows all (the 7 most frequent in colour, the rest as "Other"); pick one, add more with **+** (already chosen ones are not offered), remove one with ×. With more than 10 events the picker is a search field. A click on a legend entry hides that series.
-  - Counted are every warning and error under Events and each time an alarm came back within its cooldown. They are kept in `events.db` in the data directory for 400 days, written every 10 s. Times are shown in the browser's time zone.
+  - Counted are every warning and error under Events and each time an alarm came back within its cooldown. They are kept in `events.db` in the data directory without a time limit (other events for 400 days), written every 10 s. Times are shown in the browser's time zone.
 - **Log** (collapsed) — the newest log lines, newest first. *All* shows the last 1000 lines since the start (kept in memory); *Warnings and errors* and *Errors* come from `events.db` (the last 20 000 lines), so they include the time before a restart.
 
 Use the Dashboard to verify that all servers are connected and data is flowing to your storage targets.

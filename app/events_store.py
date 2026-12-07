@@ -23,7 +23,7 @@ from app.config import resolve_data_path
 logger = logging.getLogger(__name__)
 
 FLUSH_SECONDS = 10
-KEEP_EVENT_DAYS = 400
+KEEP_EVENT_DAYS = 400      # events that do not count as incidents; incidents are kept for good
 KEEP_LOG_LINES = 20000
 MAX_QUEUE = 20000          # rows waiting for the next write; the oldest go if it overflows
 
@@ -96,7 +96,7 @@ def flush() -> None:
                 db.executemany("INSERT INTO log (ts, levelno, text) VALUES (?, ?, ?)", lg)
             if prune:
                 _last_prune = now
-                db.execute("DELETE FROM events WHERE ts < ?", (now - KEEP_EVENT_DAYS * 86400,))
+                db.execute("DELETE FROM events WHERE incident = 0 AND ts < ?", (now - KEEP_EVENT_DAYS * 86400,))
                 db.execute("DELETE FROM log WHERE id <= (SELECT MAX(id) FROM log) - ?", (KEEP_LOG_LINES,))
             db.commit()
         finally:

@@ -75,3 +75,17 @@ async def test_log_card_warnings_come_from_the_database(async_client):
     assert "from before the restart" in resp.text
     resp = await async_client.get("/dashboard/log")
     assert "from before the restart" not in resp.text         # All: memory since the start
+
+
+def test_incidents_kept_for_good_other_events_pruned(monkeypatch):
+    old = time.time() - (ES.KEEP_EVENT_DAYS + 10) * 86400
+    ES.add_event("warning", "alarm", "Ancient", "incident", ts=old)
+    ES.add_event("info", "alarm", "Ancient", "no incident", ts=old)
+    ES.add_event("info", "alarm", "Recent", "no incident", ts=time.time())
+    monkeypatch.setattr(ES, "_last_prune", 0.0)
+    ES.flush()
+    import sqlite3
+    db = sqlite3.connect(ES.db_path())
+    rows = db.execute("SELECT subject, incident FROM events ORDER BY subject").fetchall()
+    db.close()
+    assert rows == [("Ancient", 1), ("Recent", 0)]
