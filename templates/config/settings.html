@@ -7,6 +7,16 @@
   <span class="text-muted text-sm" title="Release this instance is running">Version {{ app_release }}</span>
 </div>
 
+{% if running_as_root() %}
+<div class="alert alert-warn mb-4" id="root-warning">
+  <strong>Running as root.</strong> In Docker the app normally drops to the unprivileged user
+  <code>app</code>. It stays root when <code>APP_RUN_AS_ROOT=1</code> is set, or when
+  <code>/config</code> or <code>/data</code> cannot be handed to that user (read-only or NFS volume,
+  missing <code>setpriv</code>). Remove <code>APP_RUN_AS_ROOT</code> or fix the volume permissions,
+  then restart the container.
+</div>
+{% endif %}
+
 <!-- Site Identity -->
 <div class="card mb-4">
   <div class="card-body">
