@@ -142,6 +142,8 @@ The watcher table shows:
 | **Status** | **⟳ Active** (violet) / Disabled |
 | **Actions** | **⟳ Scan now** (rescan immediately, bypassing the rescan interval), Enable/Disable, and Remove (with optional managed-sub deletion) |
 
+The browser and the watchers use a second OPC UA session of their own. When the connection to the server is lost (PLC restart, program download), that session is dropped too and connected anew on the next use; a node that cannot be browsed shows **Browsing failed: …** in the tree (click ↻ on the server row to try again), a folder without children shows **(no child nodes)**. Up to v0.1.17 the tree stayed empty after a connection loss and the watchers picked up no new variables until the app was restarted.
+
 **Scan now** and creating a watcher wait up to 15 s for the scan; a larger folder is scanned on in the background and its subscriptions show up when you reload the page. A scan that fails or times out is tried again after 5 minutes (or after the rescan interval, if that is shorter).
 
 **Read errors:** when reading the signals of a server fails three times in a row although the server counts as connected (for example node ids that are gone after a PLC download), an entry under Events says so, and the old values no longer count as current (alarm rules, outputs and the SQLite snapshot see no value). Another entry follows when reading works again. Text values that are no number are not recorded; the log says so once per signal.
