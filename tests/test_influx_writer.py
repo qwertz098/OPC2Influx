@@ -117,6 +117,7 @@ def test_line_protocol_matches_influx_client_point(value, type_suffix):
     writer = InfluxTargetWriter.__new__(InfluxTargetWriter)
     writer.cfg = SimpleNamespace(type_suffix=type_suffix)
     writer._prefix_cache = {}
+    writer._fixes = {}
 
     field = "value" + (_field_suffix(value) if type_suffix else "")
     point = Point("Line 1,Drive").field(field, value).time(ts)

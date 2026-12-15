@@ -6,7 +6,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.config import (
     BatchConfig, InfluxTargetConfig, history_buckets_text, parse_history_buckets, resolve_env_strict,
-    save_influxdb,
+    save_influxdb, set_field_fix,
 )
 from app.dependencies import get_state
 from app.influxdb.bucket_admin import (
@@ -153,6 +153,7 @@ async def update_target(
         target.mode = mode
     target.priority = int(form.get("priority", target.priority))
     target.type_suffix = form.get("type_suffix") == "1"
+    target.auto_convert_conflicts = form.get("auto_convert_conflicts") == "1"
     target.history_buckets, target.history_raw_days = buckets, max(0.0, raw_days)
     target.batch.size = max(1, int(form.get("batch_size", target.batch.size)))
     target.batch.flush_interval_ms = max(50, int(form.get("flush_interval_ms", target.batch.flush_interval_ms)))
@@ -264,3 +265,64 @@ async def clear_conflict(
     if status and conflict in status.schema_conflicts:
         status.schema_conflicts.remove(conflict)
     return RedirectResponse("/", status_code=303)
+
+
+def _fix_conflict(state: RuntimeState, target_id: str, conflict: str, action: str) -> bool:
+    """Turn one listed conflict into a field type fix of its target (not saved yet)."""
+    target = next((t for t in state.config.influxdb.targets if t.id == target_id), None)
+    status = state.influx_status.get(target_id)
+    details = status.schema_conflict_details.get(conflict) if status else None
+    if target is None or details is None or action not in ("convert", "separate"):
+        return False
+    measurement, field_name, _got, stored = details
+    set_field_fix(target, measurement, field_name, action, stored)
+    if conflict in status.schema_conflicts:
+        status.schema_conflicts.remove(conflict)
+    status.schema_conflict_details.pop(conflict, None)
+    return True
+
+
+@router.post("/{target_id}/fix-conflict")
+async def fix_conflict(
+    target_id: str,
+    conflict: str = Form(...),
+    action: str = Form(...),
+    state: RuntimeState = Depends(get_state),
+):
+    """Convert the values of a conflicting field, or write them to a field of their own."""
+    if _fix_conflict(state, target_id, conflict, action):
+        save_influxdb(state.config.influxdb, state.config_dir)
+        if state.influx_pool:
+            await state.influx_pool.reconcile()
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/fix-all-conflicts")
+async def fix_all_conflicts(state: RuntimeState = Depends(get_state)):
+    """"Convert all": a convert fix for every listed conflict of every target."""
+    changed = False
+    for target_id, status in list(state.influx_status.items()):
+        for conflict in list(status.schema_conflicts):
+            changed |= _fix_conflict(state, target_id, conflict, "convert")
+    if changed:
+        save_influxdb(state.config.influxdb, state.config_dir)
+        if state.influx_pool:
+            await state.influx_pool.reconcile()
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/{target_id}/field-fix/delete")
+async def delete_field_fix(
+    target_id: str,
+    measurement: str = Form(...),
+    field: str = Form(...),
+    state: RuntimeState = Depends(get_state),
+):
+    """Remove a field type fix: values are written with their own type again."""
+    target = next((t for t in state.config.influxdb.targets if t.id == target_id), None)
+    if target is not None:
+        target.field_fixes = [f for f in target.field_fixes if (f.measurement, f.field) != (measurement, field)]
+        save_influxdb(state.config.influxdb, state.config_dir)
+        if state.influx_pool:
+            await state.influx_pool.reconcile()
+    return RedirectResponse("/config/influxdb", status_code=303)
