@@ -57,7 +57,9 @@ async def test_scan_now_times_out_instead_of_hanging_forever(tmp_path, monkeypat
 
     await asyncio.wait_for(scanner.scan_now(watcher.id), timeout=2.0)
     assert watcher.id not in scanner._scanning
-    assert watcher.id not in scanner._last_scan  # a timed-out scan must not count as completed
+    # a timed-out scan is tried again after 5 min (or the interval), not at every 15 s tick
+    import time
+    assert time.monotonic() - scanner._last_scan[watcher.id] < 1
 
 
 async def test_concurrent_scan_of_same_watcher_is_skipped(tmp_path, monkeypatch):

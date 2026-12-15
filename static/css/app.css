@@ -391,7 +391,13 @@ body.side-split-dragging { cursor: col-resize; user-select: none; }
 .toast {
   position: fixed; bottom: 20px; right: 20px; z-index: 999;
   max-width: 340px;
+  display: none; padding: 10px 14px; font-size: 13px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.18);
 }
+.toast.show { display: block; }
+.toast-error { border-left: 4px solid var(--red); }
+.toast-success, .toast-ok { border-left: 4px solid var(--green, #16a34a); }
 
 /* --- Utility --- */
 .mono { font-family: var(--mono); }

@@ -2,8 +2,9 @@
 from __future__ import annotations
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 # SQLite's default SQLITE_MAX_COLUMN: a table holds at most 2000 columns,
 # including "time". Signals beyond that are skipped with a warning.
+PRUNE_SECONDS = 3600
 MAX_COLUMNS = 2000
 
 
@@ -41,6 +43,7 @@ class SQLiteWriter:
         self._task: asyncio.Task | None = None
         self._db: aiosqlite.Connection | None = None
         self._known_columns: dict[str, set[str]] = {}  # table → existing columns
+        self._last_prune = float("-inf")
 
     @property
     def status(self) -> SQLiteTargetStatus:
@@ -167,6 +170,7 @@ class SQLiteWriter:
                 [now] + vals,
             )
         await db.commit()
+        await self._prune(db)
 
         if self._status.started_at is None:
             self._status.started_at = datetime.now(timezone.utc)
@@ -174,6 +178,27 @@ class SQLiteWriter:
         self._status.last_write = datetime.now(timezone.utc)
         self._status.last_error = None
         self._report_skipped(skipped)
+
+    async def _prune(self, db: aiosqlite.Connection) -> None:
+        """Hourly: delete rows older than keep_days from every table of the file."""
+        mono = time.monotonic()
+        if self._cfg.keep_days <= 0 or mono - self._last_prune < PRUNE_SECONDS:
+            return
+        self._last_prune = mono
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=self._cfg.keep_days)).strftime("%Y-%m-%d %H:%M:%S")
+        tables = [r[0] async for r in await db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+        deleted = 0
+        for table in tables:
+            cols = {row[1].lower() async for row in await db.execute(f"PRAGMA table_info([{table}])")}
+            if "time" not in cols:
+                continue                      # not one of ours
+            cur = await db.execute(f"DELETE FROM [{table}] WHERE time < ?", (cutoff,))
+            deleted += max(0, cur.rowcount or 0)
+        await db.commit()
+        if deleted:
+            logger.info("SQLite %s: %d row(s) older than %d days deleted", self._cfg.display_name,
+                        deleted, self._cfg.keep_days)
 
     def _report_skipped(self, skipped: int) -> None:
         """Warn (log + event) whenever the number of signals that do not fit changes."""

@@ -7,6 +7,11 @@ A value is written when it changes and, with resend_seconds, again after that
 time (so a restarted device gets every value back). Without a valid value
 nothing is written; the optional status coil is written 0 then (1 while the
 value is valid). Nothing is written while the master switch is off.
+
+Alarm entries never leave a coil at 1 behind: a missing or disabled alarm
+rule counts as "no alarm" (0 is written, the status coil says invalid), and
+an alarm coil that was 1 is set to 0 once when its entry is switched off or
+deleted, or the master switch is turned off.
 """
 from __future__ import annotations
 
@@ -55,6 +60,8 @@ class ModbusWriteService:
     def __init__(self, state: "RuntimeState") -> None:
         self._state = state
         self.results: dict[str, WriteResult] = {}
+        # Alarm outputs last written as "on": entry id → (server id, unit, area, address, words for "off")
+        self._alarm_on: dict[str, tuple[str, int, str, int, list]] = {}
 
     @property
     def cfg(self):
@@ -85,11 +92,29 @@ class ModbusWriteService:
             return None, False
         return live[t.source_id], True
 
+    async def _release_alarms(self, mgr, running: set[str]) -> None:
+        """Alarm coils of entries that stopped (off, deleted, master switch off) back to 0."""
+        for tid, (server_id, unit, area, address, off) in list(self._alarm_on.items()):
+            if tid in running or not mgr.is_connected(server_id):
+                continue
+            try:
+                await mgr.write(server_id, unit, area, address, off)
+                del self._alarm_on[tid]
+                if tid in self.results:
+                    self.results[tid].forget()      # the device holds 0 now: written again when back on
+                logger.info("Modbus write: alarm output %s on %s set to 0 (entry stopped)", address, server_id)
+            except Exception as exc:
+                logger.warning("Modbus write: alarm output %s on %s could not be set to 0: %s",
+                               address, server_id, exc)
+
     async def tick(self, now: Optional[datetime] = None) -> None:
-        if not self.cfg.enabled:
-            return
         mgr = self._state.opcua_manager.modbus if self._state.opcua_manager else None
         if mgr is None:
+            return
+        running = {t.id for t in self.cfg.targets if t.enabled} if self.cfg.enabled else set()
+        if self._alarm_on:
+            await self._release_alarms(mgr, running)
+        if not self.cfg.enabled:
             return
         now = now or datetime.now(timezone.utc)
         mono = time.monotonic()
@@ -116,6 +141,8 @@ class ModbusWriteService:
                 point.order = t.order or srv.modbus.order
                 words = to_words(point, value, point.order) if valid else None
                 valid = valid and words is not None     # NaN or text: not a valid value for the device
+                if t.kind == "alarm" and not valid:     # rule gone or off: no alarm, never a stale 1
+                    words = to_words(point, False, point.order)
                 where = (srv.id, unit, t.area, t.address, t.status_address, point.data_type, point.order, t.scale)
                 if where != res.where:                  # target edited: the cache belongs to the old address
                     res.forget()
@@ -123,6 +150,12 @@ class ModbusWriteService:
                 if words is not None and (words != res.words or due):
                     await mgr.write(srv.id, unit, t.area, t.address, words)
                     res.value, res.words, res.at, res.sent_at = value, words, now, mono
+                    if t.kind == "alarm":
+                        if valid and value:
+                            self._alarm_on[t.id] = (srv.id, unit, t.area, t.address,
+                                                    to_words(point, False, point.order))
+                        else:
+                            self._alarm_on.pop(t.id, None)
                 if t.status_address is not None and (valid != res.status or due):
                     await mgr.write(srv.id, unit, "coil", t.status_address, [valid])
                     res.status = valid

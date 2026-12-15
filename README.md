@@ -142,6 +142,10 @@ The watcher table shows:
 | **Status** | **⟳ Active** (violet) / Disabled |
 | **Actions** | **⟳ Scan now** (rescan immediately, bypassing the rescan interval), Enable/Disable, and Remove (with optional managed-sub deletion) |
 
+**Scan now** and creating a watcher wait up to 15 s for the scan; a larger folder is scanned on in the background and its subscriptions show up when you reload the page. A scan that fails or times out is tried again after 5 minutes (or after the rescan interval, if that is shorter).
+
+**Read errors:** when reading the signals of a server fails three times in a row although the server counts as connected (for example node ids that are gone after a PLC download), an entry under Events says so, and the old values no longer count as current (alarm rules, outputs and the SQLite snapshot see no value). Another entry follows when reading works again. Text values that are no number are not recorded; the log says so once per signal.
+
 ### Active Subscriptions
 
 This section lists all individual subscriptions. Each subscription defines:
@@ -319,6 +323,7 @@ Values and alarm states are written to external Modbus devices. The device is a 
 - A value is written when it changes and again after the **Resend unchanged** time (60 s by default; it can be switched off, then only on change), so a device that was restarted gets every value back. After a reconnect and after a target was edited, the value is written again as well.
 - **Status coil** (optional): a coil on the device that is 1 while the value is valid. Without a valid value nothing is written to the register and the status coil is set to 0.
 - The master switch of the tile stops all writing. The page shows per entry what was written last and when, or why not.
+- **Alarm entries** never leave a 1 behind: a deleted or disabled alarm rule counts as "no alarm" (0 is written), and when an alarm entry is switched off or deleted, or the master switch is turned off, an alarm output that was 1 is set to 0 once.
 
 > Writing changes values in another device. Check the target addresses against the device documentation before switching it on.
 
@@ -518,6 +523,7 @@ Configure local SQLite file targets for data recording:
 - **File Path** — where to write the SQLite database file
 - **Table Name** — table for data points
 - **Total Rows** — shows the total row count across all tables in the database file (not just the current session)
+- **Keep rows (days)** — rows older than this are deleted every hour, so the file does not grow without end on an edge device (365 for a new target; 0 = keep forever, the default of targets made before v0.1.18)
 
 The **Historical Data Viewer** link at the bottom opens a query interface where you can select signals and time ranges from your SQLite data, and visualize the results as time-series charts.
 

@@ -28,6 +28,8 @@ _TICK_SECONDS = 15
 # Background scans run infrequently and never block other requests, so a
 # generous ceiling only guards against a truly stuck/unresponsive session.
 _SCAN_TIMEOUT_SECONDS = 180
+_RETRY_SECONDS = 300          # after a failed scan
+SCAN_NOW_WAIT_SECONDS = 15    # a click waits this long for the scan, then it runs on
 
 
 def _browse_path_to_measurement(browse_path: str) -> str:
@@ -181,6 +183,7 @@ class FolderScanner:
         self._state = state
         self._last_scan: dict[str, float] = {}   # folder_id → epoch seconds
         self._scanning: set[str] = set()          # folder_id → scan in flight
+        self._started: set[asyncio.Task] = set()  # scans started by a click, still running
 
     async def run(self) -> None:
         logger.info("FolderScanner started")
@@ -192,14 +195,25 @@ class FolderScanner:
             logger.info("FolderScanner stopped")
             return
 
-    async def scan_now(self, folder_id: str) -> None:
-        """Force an immediate scan for one specific watcher (used on creation)."""
+    async def scan_now(self, folder_id: str, wait: float = SCAN_NOW_WAIT_SECONDS) -> None:
+        """Force an immediate scan for one specific watcher (used on creation and by
+        "Scan now"). Waits at most `wait` seconds, so a large or slow folder does not
+        hold the page for minutes; the scan goes on in the background."""
         watcher = next(
             (f for f in self._state.config.dynamic_folders.folders if f.id == folder_id),
             None,
         )
         if watcher:
-            await self._scan_folder(watcher)
+            task = asyncio.create_task(self._scan_folder(watcher), name=f"scan-{folder_id}")
+            self._started.add(task)
+            task.add_done_callback(self._started.discard)
+            await asyncio.wait({task}, timeout=wait)
+
+    def _retry_later(self, watcher: DynamicFolderConfig) -> None:
+        """After a failed scan: next attempt in 5 min (or the rescan interval if shorter),
+        not at every 15 s tick."""
+        interval = watcher.rescan_interval_seconds
+        self._last_scan[watcher.id] = time.monotonic() - interval + min(_RETRY_SECONDS, interval)
 
     async def _scan_due(self) -> None:
         now = time.monotonic()
@@ -237,7 +251,7 @@ class FolderScanner:
         except asyncio.TimeoutError:
             logger.warning(
                 "FolderScanner: browse timed out after %ss for %s — server unresponsive or "
-                "session degraded (e.g. exhausted continuation points); will retry next cycle",
+                "session degraded (e.g. exhausted continuation points); will retry in 5 min",
                 _SCAN_TIMEOUT_SECONDS, watcher.folder_browse_path,
             )
             # The stuck request may still resolve late on the server side (a
@@ -246,9 +260,11 @@ class FolderScanner:
             discard = getattr(mgr, "discard_browse_client", None)
             if discard:
                 discard(watcher.server_id)
+            self._retry_later(watcher)
             return
         except Exception as exc:
             logger.warning("FolderScanner: browse failed for %s: %s", watcher.folder_browse_path, exc)
+            self._retry_later(watcher)
             return
         finally:
             self._scanning.discard(watcher.id)

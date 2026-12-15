@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app.config import ModbusServerSettings, ServerConfig, ServerAuth, ServerStaticTag, save_servers, save_subscriptions
@@ -13,6 +15,15 @@ def _int(form, name: str, default: int, lo: int, hi: int) -> int:
         return max(lo, min(hi, int(form.get(name) or default)))
     except ValueError:
         return default
+
+
+def _no_address() -> PlainTextResponse:
+    return PlainTextResponse("The address of the device is empty. Nothing was saved: go back and enter it.",
+                             status_code=400)
+
+
+def _modbus_host(form) -> str:
+    return (form.get("mb_host") or "").strip().split("://", 1)[-1].split(":", 1)[0].strip("[]/ ")
 
 
 def _modbus_settings(form, old: ModbusServerSettings | None = None) -> tuple[str, ModbusServerSettings]:
@@ -72,6 +83,9 @@ def _register_counts(state: RuntimeState) -> dict[str, tuple[int, int]]:
 @router.post("")
 async def add_server(request: Request, state: RuntimeState = Depends(get_state)):
     form = await request.form()
+    if (form.get("protocol") == "modbus" and not _modbus_host(form)) or \
+            (form.get("protocol") != "modbus" and not str(form.get("endpoint_url", "x")).strip()):
+        return _no_address()
     if form.get("protocol") == "modbus":
         url, mb = _modbus_settings(form)
         srv = ServerConfig(display_name=form.get("display_name", "New Server"), protocol="modbus",
@@ -94,7 +108,7 @@ async def add_server(request: Request, state: RuntimeState = Depends(get_state))
             certificate_path=form.get("certificate_path", "").strip(),
             private_key_path=form.get("private_key_path", "").strip(),
         ),
-        reconnect_interval_seconds=int(form.get("reconnect_interval", "10")),
+        reconnect_interval_seconds=_int(form, "reconnect_interval", 10, 1, 3600),
         enabled=form.get("enabled", "true") == "true",
     )
     state.config.servers.servers.append(srv)
@@ -127,6 +141,11 @@ async def update_server(
     state: RuntimeState = Depends(get_state),
 ):
     form = await request.form()
+    srv = next((s for s in state.config.servers.servers if s.id == server_id), None)
+    if srv is not None and ((srv.protocol == "modbus" and "mb_host" in form and not _modbus_host(form)) or
+                            (srv.protocol != "modbus" and "endpoint_url" in form
+                             and not str(form.get("endpoint_url")).strip())):
+        return _no_address()
     for srv in state.config.servers.servers:
         if srv.id == server_id and srv.protocol == "modbus":
             srv.display_name = form.get("display_name", srv.display_name)
@@ -141,9 +160,7 @@ async def update_server(
             srv.security_policy = form.get("security_policy", srv.security_policy)
             srv.auth.certificate_path = form.get("certificate_path", srv.auth.certificate_path).strip()
             srv.auth.private_key_path = form.get("private_key_path", srv.auth.private_key_path).strip()
-            srv.reconnect_interval_seconds = int(
-                form.get("reconnect_interval", srv.reconnect_interval_seconds)
-            )
+            srv.reconnect_interval_seconds = _int(form, "reconnect_interval", srv.reconnect_interval_seconds, 1, 3600)
             auth_type = form.get("auth_type", srv.auth.type)
             srv.auth.type = auth_type
             if auth_type == "username":
@@ -338,15 +355,29 @@ async def test_server(
         return templates.TemplateResponse(request, "partials/test_result.html", {
             "request": request, "result": result, "message": msg})
 
+    # With the server's security mode, certificate and login, like the running
+    # connection: a test without them says "OK" for a setup that cannot connect
+    client = None
     try:
-        client = Client(url=srv.endpoint_url, timeout=5)
-        await client.connect()
-        await client.disconnect()
+        mgr = state.opcua_manager
+        if mgr is not None:
+            client = await mgr._make_client(srv)
+            client.session_timeout = 30_000
+        else:
+            client = Client(url=srv.endpoint_url, timeout=5)
+        await asyncio.wait_for(client.connect(), timeout=10)
         result = "ok"
-        msg = "Connected successfully"
+        how = srv.security_mode if srv.security_mode != "None" else "no security"
+        msg = f"Connected successfully ({how}, login: {srv.auth.type})"
     except Exception as exc:
         result = "error"
-        msg = str(exc)
+        msg = str(exc) or type(exc).__name__
+    finally:
+        if client is not None:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
 
     return templates.TemplateResponse(request, "partials/test_result.html", {
         "request": request,

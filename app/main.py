@@ -203,10 +203,10 @@ async def lifespan(app: FastAPI):
     for _task in _stopping:
         _task.cancel()
     await asyncio.gather(*_stopping, return_exceptions=True)
-    if state.watchdog_task:
-        state.watchdog_task.cancel()
-    if state.folder_scanner_task:
-        state.folder_scanner_task.cancel()
+    _more = [t for t in (state.watchdog_task, state.folder_scanner_task) if t]
+    for _task in _more:
+        _task.cancel()
+    await asyncio.gather(*_more, return_exceptions=True)
     await state.polling_engine.stop_all()
     await state.opcua_manager.stop_all()
     await state.influx_pool.stop()

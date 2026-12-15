@@ -99,6 +99,11 @@ def flush() -> None:
                 db.execute("DELETE FROM events WHERE incident = 0 AND ts < ?", (now - KEEP_EVENT_DAYS * 86400,))
                 db.execute("DELETE FROM log WHERE id <= (SELECT MAX(id) FROM log) - ?", (KEEP_LOG_LINES,))
             db.commit()
+        except Exception:
+            # Not written (disk full, locked): keep the rows for the next flush
+            _events.extendleft(reversed(ev))
+            _logs.extendleft(reversed(lg))
+            raise
         finally:
             db.close()
 

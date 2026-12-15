@@ -87,7 +87,11 @@ _YAML_DUMPER = getattr(yaml, "CDumper", yaml.Dumper)
 
 def _save_yaml(path: Path, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(yaml.dump(data, Dumper=_YAML_DUMPER, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    text = yaml.dump(data, Dumper=_YAML_DUMPER, allow_unicode=True, sort_keys=False)
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())        # on disk before the rename: a power cut leaves the old or the new file
     os.replace(tmp, path)
 
 
@@ -256,7 +260,8 @@ class SubscriptionsConfig(BaseModel):
 class BatchConfig(BaseModel):
     size: int = 500
     flush_interval_ms: int = 1000
-    max_retries: int = 3
+    max_retries: int = 3             # unused (kept so old configs load): a failed batch is retried until
+                                     # the target counts as down, then with back-off; failover takes over
 
 
 class HistoryBucketConfig(BaseModel):
@@ -500,6 +505,7 @@ class SQLiteTargetConfig(BaseModel):
     display_name: str = "SQLite Log"
     file_path: str = "data/opcua_log.db"
     write_interval_seconds: int = 60
+    keep_days: int = 0               # rows older than this are deleted hourly (0 = kept forever)
     enabled: bool = True
 
     @property

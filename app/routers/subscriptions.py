@@ -6,7 +6,7 @@ from datetime import datetime
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
 from app.config import save_subscriptions, SubTagActivation, SubscriptionConfig, apply_name_strips
@@ -150,18 +150,28 @@ async def update_subscription(sub_id: str, request: Request, state: RuntimeState
     form = await request.form()
     for sub in state.config.subscriptions.subscriptions:
         if sub.id == sub_id:
+            measurement = str(form.get("measurement", sub.influxdb.measurement)).strip()
+            field_name = str(form.get("field_name", sub.influxdb.field_name)).strip()
+            try:                            # checked first: nothing is changed on an error
+                interval_ms = int(form.get("interval_ms", sub.polling.interval_ms))
+                threshold = float(str(form.get("threshold", sub.polling.threshold)).replace(",", "."))
+                heartbeat = int(form.get("heartbeat_interval_seconds", sub.polling.heartbeat_interval_seconds))
+            except ValueError:
+                return PlainTextResponse("Interval, threshold and heartbeat must be numbers. Nothing was saved.",
+                                         status_code=400)
+            if not measurement or not field_name:
+                return PlainTextResponse("Measurement and field must not be empty. Nothing was saved.",
+                                         status_code=400)
             sub.display_name = form.get("display_name", sub.display_name)
-            sub.influxdb.measurement = form.get("measurement", sub.influxdb.measurement)
-            sub.influxdb.field_name = form.get("field_name", sub.influxdb.field_name)
+            sub.influxdb.measurement = measurement
+            sub.influxdb.field_name = field_name
             # at least 50 ms: 0 would poll in a busy loop
-            sub.polling.interval_ms = max(50, int(form.get("interval_ms", sub.polling.interval_ms)))
+            sub.polling.interval_ms = max(50, interval_ms)
             write_mode = form.get("write_mode", sub.polling.write_mode)
             if write_mode in ("always", "on_change", "on_change_absolute", "on_change_relative"):      # assignment is not validated by pydantic
                 sub.polling.write_mode = write_mode
-            sub.polling.threshold = float(form.get("threshold", sub.polling.threshold))
-            sub.polling.heartbeat_interval_seconds = int(
-                form.get("heartbeat_interval_seconds", sub.polling.heartbeat_interval_seconds)
-            )
+            sub.polling.threshold = max(0.0, threshold)
+            sub.polling.heartbeat_interval_seconds = max(0, heartbeat)
             break
     save_subscriptions(state.config.subscriptions, state.config_dir)
     if state.polling_engine:
