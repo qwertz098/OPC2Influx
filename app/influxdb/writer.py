@@ -21,7 +21,8 @@ _CONFLICT_RE = re.compile(
 from influxdb_client.client.influxdb_client_async import InfluxDBClientAsync
 from influxdb_client.rest import ApiException
 
-from app.config import InfluxTargetConfig, resolve_env, resolve_env_strict, UnresolvedEnvVarError
+from app.config import (InfluxTargetConfig, resolve_env, resolve_env_strict, set_field_fix,
+                        UnresolvedEnvVarError)
 from app.state import RuntimeState, InfluxTargetStatus
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,45 @@ def _field_suffix(value: Any) -> str:
     if isinstance(value, float):
         return "_float"
     return "_string"
+
+
+def influx_type(value: Any) -> str:
+    """InfluxDB field type a Python value is written as."""
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "float"
+    return "string"
+
+
+# Field of a value whose type differs from the stored one ("separate" fix)
+SEPARATE_SUFFIX = {"boolean": "_bool", "integer": "_int", "float": "_float", "string": "_str"}
+_TRUE, _FALSE = {"true", "1", "on", "yes"}, {"false", "0", "off", "no"}
+
+
+def convert_value(value: Any, to: str) -> str | None:
+    """Value as line protocol of InfluxDB type `to` (None = cannot be converted)."""
+    try:
+        if to == "string":
+            return _format_value(("true" if value else "false") if isinstance(value, bool) else str(value))
+        if isinstance(value, str):
+            text = value.strip().lower()
+            if to == "boolean":
+                return "true" if text in _TRUE else "false" if text in _FALSE else None
+            value = float(text)
+        if to == "boolean":
+            return "true" if value != 0 else "false"
+        if to == "float":
+            number = float(value)
+            return _format_value(number) if math.isfinite(number) else None
+        number = round(float(value))            # integer / unsigned: 2.7 → 3
+        if to == "unsigned":
+            return f"{number}u" if number >= 0 else None
+        return f"{number}i"
+    except (ValueError, OverflowError):
+        return None
 
 
 def _escape_tag_value(value: str) -> str:
@@ -98,10 +138,12 @@ class InfluxTargetWriter:
     FAILURE_THRESHOLD = 5  # consecutive failures before marking as unavailable
 
     def __init__(self, cfg: InfluxTargetConfig, status: InfluxTargetStatus,
-                 on_alarm=None) -> None:
+                 on_alarm=None, on_fix=None) -> None:
         self.cfg = cfg
         self.status = status
         self._on_alarm = on_alarm
+        self._on_fix = on_fix             # called after a fix was added by itself (to save it)
+        self._fixes = {(f.measurement, f.field): f for f in cfg.field_fixes}
         self._queue: asyncio.Queue[WritePoint] = asyncio.Queue(maxsize=5000)
         self._task: asyncio.Task | None = None
         self._client: InfluxDBClientAsync | None = None
@@ -261,10 +303,23 @@ class InfluxTargetWriter:
         With type_suffix the Python type is appended to the field name
         (e.g. value → value_float) to prevent InfluxDB schema conflicts.
         """
-        value = _format_value(wp.value)
+        fix = None if self.cfg.type_suffix else self._fixes.get((wp.measurement, wp.field))
+        field = wp.field
+        if fix is not None and influx_type(wp.value) != fix.stored_type:
+            if fix.action == "convert":
+                value = convert_value(wp.value, fix.stored_type)
+                if value is None:
+                    self.status.convert_dropped += 1
+                    return None
+            else:
+                value = _format_value(wp.value)
+                field = wp.field + SEPARATE_SUFFIX[influx_type(wp.value)]
+        else:
+            value = _format_value(wp.value)
+            if self.cfg.type_suffix:
+                field = wp.field + _field_suffix(wp.value)
         if value is None:
             return None
-        field = wp.field + _field_suffix(wp.value) if self.cfg.type_suffix else wp.field
         key = (wp.measurement, tuple(sorted(wp.tags.items())), field)
         prefix = self._prefix_cache.get(key)
         if prefix is None:
@@ -272,6 +327,20 @@ class InfluxTargetWriter:
                 self._prefix_cache.clear()
             prefix = self._prefix_cache[key] = _line_prefix(*key)
         return f"{prefix}{value} {_timestamp_ns(wp.timestamp)}"
+
+    def _add_fix(self, measurement: str, field_name: str, got: str, stored: str) -> None:
+        """Automatic "convert" fix for a new conflict: active at once, saved by on_fix."""
+        if (measurement, field_name) in self._fixes:
+            return
+        set_field_fix(self.cfg, measurement, field_name, "convert", stored)
+        self._fixes = {(f.measurement, f.field): f for f in self.cfg.field_fixes}
+        self._snapshot = (self.cfg.model_dump(), resolve_env(self.cfg.token))   # no restart for this
+        if self._on_fix:
+            self._on_fix()
+        if self._on_alarm:
+            self._on_alarm("info", f"influx:{self.cfg.id}",
+                           f"Field type conflict on {measurement}.{field_name} ({got} arrives, {stored} "
+                           f"stored): values are now converted to {stored}")
 
     async def _write_batch(self, batch: list[WritePoint]) -> None:
         if self._client is None:
@@ -306,7 +375,11 @@ class InfluxTargetWriter:
                     msg = body_str
                 for m in _CONFLICT_RE.finditer(msg):
                     field_name, measurement, got, stored = m.group(1), m.group(2), m.group(3), m.group(4)
+                    if self.cfg.auto_convert_conflicts and not self.cfg.type_suffix:
+                        self._add_fix(measurement, field_name, got, stored)
+                        continue
                     entry = f"{measurement}.{field_name} (input: {got}, stored: {stored})"
+                    self.status.schema_conflict_details[entry] = (measurement, field_name, got, stored)
                     if entry not in self.status.schema_conflicts:
                         self.status.schema_conflicts.append(entry)
                 first_occurrence = self.status.last_error is None
@@ -366,9 +439,16 @@ class InfluxWriterPool:
             if target.enabled:
                 status = InfluxTargetStatus()
                 self._state.influx_status[target.id] = status
-                writer = InfluxTargetWriter(target, status, on_alarm=self._state.add_alarm)
+                writer = InfluxTargetWriter(target, status, on_alarm=self._state.add_alarm, on_fix=self._save)
                 await writer.start()
                 self._writers[target.id] = writer
+
+    def _save(self) -> None:
+        from app.config import save_influxdb
+        try:
+            save_influxdb(self._state.config.influxdb, self._state.config_dir)
+        except Exception as exc:
+            logger.warning("Saving the InfluxDB config after a field type fix failed: %s", exc)
 
     async def stop(self) -> None:
         for writer in self._writers.values():
@@ -400,7 +480,7 @@ class InfluxWriterPool:
             if tid not in self._writers:
                 status = self._state.influx_status.get(tid) or InfluxTargetStatus()
                 self._state.influx_status[tid] = status
-                writer = InfluxTargetWriter(cfg, status, on_alarm=self._state.add_alarm)
+                writer = InfluxTargetWriter(cfg, status, on_alarm=self._state.add_alarm, on_fix=self._save)
                 await writer.start()
                 self._writers[tid] = writer
 

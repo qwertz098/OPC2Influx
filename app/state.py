@@ -40,6 +40,9 @@ class InfluxTargetStatus:
     last_write: datetime | None = None
     last_error: str | None = None
     schema_conflicts: list = field(default_factory=list)  # list of "measurement.field (got X, stored as Y)"
+    # entry of schema_conflicts → (measurement, field, input type, stored type)
+    schema_conflict_details: dict = field(default_factory=dict)
+    convert_dropped: int = 0    # values a field type fix could not convert (e.g. text "N/A" to float)
     alerted: bool = False
 
 

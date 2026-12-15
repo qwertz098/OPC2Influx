@@ -323,6 +323,19 @@ def history_buckets_text(buckets: list[HistoryBucketConfig]) -> str:
         for b in buckets)
 
 
+INFLUX_TYPES = ("boolean", "integer", "unsigned", "float", "string")
+
+
+class FieldTypeFix(BaseModel):
+    """How to write a field whose type in InfluxDB differs from what arrives
+    (field type conflict): "convert" turns each value into the stored type,
+    "separate" writes values of another type to their own field (value_int, ...)."""
+    measurement: str
+    field: str
+    action: Literal["convert", "separate"] = "convert"
+    stored_type: Literal["boolean", "integer", "unsigned", "float", "string"] = "float"
+
+
 class InfluxTargetConfig(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
     display_name: str = "InfluxDB"
@@ -334,11 +347,22 @@ class InfluxTargetConfig(BaseModel):
     priority: int = 1
     enabled: bool = True
     type_suffix: bool = False   # Append _bool/_float/_integer/_string to field name to avoid schema conflicts
+    field_fixes: list[FieldTypeFix] = []   # per field, see FieldTypeFix
+    auto_convert_conflicts: bool = False   # a new field type conflict adds a "convert" fix by itself
     batch: BatchConfig = Field(default_factory=BatchConfig)
     # History: how far back the bucket above reaches (0 = no limit) and buckets
     # with downsampled copies for ranges that are longer or older
     history_raw_days: float = 0
     history_buckets: list[HistoryBucketConfig] = []
+
+
+def set_field_fix(target: InfluxTargetConfig, measurement: str, field: str, action: str,
+                  stored_type: str) -> None:
+    """Add the fix for one field of a target, replacing an earlier one for it."""
+    target.field_fixes = [f for f in target.field_fixes
+                          if (f.measurement, f.field) != (measurement, field)]
+    target.field_fixes.append(FieldTypeFix(measurement=measurement, field=field, action=action,
+                                           stored_type=stored_type))
 
 
 class InfluxDBConfig(BaseModel):

@@ -66,6 +66,13 @@
             </label>
             <span class="form-hint">Appends the data type to each field name (e.g. <code>value_float</code>, <code>value_bool</code>). Use as a fallback if InfluxDB schema conflicts occur between different data types writing to the same field.</span>
           </div>
+          <div class="form-group">
+            <label class="form-label" style="display:flex;align-items:center;gap:.5rem;cursor:pointer">
+              <input type="checkbox" name="auto_convert_conflicts" value="1" {% if t.auto_convert_conflicts %}checked{% endif %}>
+              Convert on field type conflicts
+            </label>
+            <span class="form-hint">When a field arrives with another type than InfluxDB has stored for it, its values are converted to the stored type from then on (e.g. integer to boolean). Each case is listed under Events and on this page. Off: conflicts are listed on the dashboard to decide there.</span>
+          </div>
         </div>
         <div class="form-row" style="flex-wrap:wrap">
           <div class="form-group" style="flex:1 1 100%">
