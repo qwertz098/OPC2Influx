@@ -273,6 +273,9 @@ async def write(server_id: str, seg_id: str, request: Request, state: RuntimeSta
         words = parse_write(data.get("value"), seg.area, fmt, srv.modbus.order)
         if address + len(words) > 65536:
             raise ValueError("address: the value needs the next register too")
+        if address + len(words) > seg.start + seg.count:
+            raise ValueError(f"address: the value needs {len(words)} registers, the block ends at "
+                             f"{seg.start + seg.count - 1}. Make the block longer to write it")
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     mgr = _manager(state)

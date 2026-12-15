@@ -134,8 +134,9 @@ function confirmDynDelete(form, count) {
     </form>
     {% endif %}
     {% if manual_count %}
+    {% set mb_count = subscriptions | rejectattr("source_folder_id") | selectattr("modbus") | list | length %}
     <form action="/subscriptions/delete-all-manual" method="post" style="display:inline"
-          data-confirm="Delete all {{ manual_count }} manual subscriptions?&#10;&#10;This cannot be undone.">
+          data-confirm="Delete all {{ manual_count }} manual subscriptions?&#10;&#10;{% if mb_count %}This includes all {{ mb_count }} Modbus registers (set up on the Servers page). {% endif %}Alarm rules, outputs and reports that use them stop getting values. This cannot be undone.">
       <button class="btn btn-danger btn-sm">Delete manual ({{ manual_count }})</button>
     </form>
     {% endif %}

@@ -404,8 +404,17 @@ function showToast(msg, type) {
   if (!toast) return;
   toast.textContent = msg;
   toast.className = 'toast toast-' + (type || 'info') + ' show';
-  setTimeout(() => { toast.className = 'toast'; }, 3000);
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { toast.className = 'toast'; }, type === 'error' ? 8000 : 3000);
 }
+
+// An htmx request the server refused (4xx / 5xx) swaps nothing: say why instead of doing nothing
+document.addEventListener('htmx:responseError', e => {
+  const xhr = e.detail.xhr;
+  let text = (xhr.responseText || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  try { const j = JSON.parse(xhr.responseText); text = j.error || j.detail || text; } catch {}
+  showToast(text && text.length < 300 ? text : `Request failed (HTTP ${xhr.status}), nothing was changed`, 'error');
+});
 
 
 // Side panels (Chart, History): drag the border between panel and main area to

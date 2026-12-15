@@ -38,7 +38,7 @@
         </td>
         <td>
           <form action="/subscription-groups/{{ group.id }}/delete" method="post" style="display:inline"
-                data-confirm="Delete group and all its subscriptions?">
+                data-confirm="Delete group {{ group.display_name }} and its {{ group_sub_counts.get(group.id, 0) }} subscriptions?&#10;&#10;Alarm rules, outputs and reports that use them stop getting values. This cannot be undone.">
             <button class="btn btn-danger btn-xs">Delete</button>
           </form>
         </td>

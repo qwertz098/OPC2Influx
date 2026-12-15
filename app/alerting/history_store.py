@@ -10,10 +10,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from app.config import resolve_data_path
 from app.references.store import RefValue
@@ -49,12 +50,19 @@ def db_path() -> Path:
     return Path(resolve_data_path("alarm_history.db"))
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
+    """Connection that commits on success, rolls back on an error and is always
+    closed (sqlite3's own context manager commits but leaves it open)."""
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
-    db.executescript(_SCHEMA)
-    return db
+    try:
+        db.executescript(_SCHEMA)
+        with db:
+            yield db
+    finally:
+        db.close()
 
 
 def _dump(rows: list[Row]) -> str:

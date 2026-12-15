@@ -56,6 +56,7 @@ async def add_target(request: Request, state: RuntimeState = Depends(get_state))
         display_name=form.get("display_name", "SQLite Log"),
         file_path=form.get("file_path", "data/opcua_log.db"),
         write_interval_seconds=max(1, int(form.get("write_interval_seconds", 60))),
+        keep_days=max(0, int(form.get("keep_days") or 0)),
     )
     state.config.sqlite.targets.append(t)
     save_sqlite(state.config.sqlite, state.config_dir)
@@ -83,6 +84,7 @@ async def update_target(target_id: str, request: Request, state: RuntimeState = 
             t.display_name = form.get("display_name", t.display_name).strip()
             t.file_path = form.get("file_path", t.file_path).strip()
             t.write_interval_seconds = max(1, int(form.get("write_interval_seconds", t.write_interval_seconds)))
+            t.keep_days = max(0, int(form.get("keep_days") or 0))
             break
     save_sqlite(state.config.sqlite, state.config_dir)
     if state.sqlite_writer_pool:

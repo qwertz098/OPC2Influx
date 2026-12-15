@@ -114,7 +114,9 @@ def _format_value(value: Any) -> str | None:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
-        return f"{value}i"
+        if -2**63 <= value < 2**63:
+            return f"{value}i"
+        value = float(value)                    # beyond int64 (e.g. a large UInt64): as float
     if isinstance(value, float):
         if not math.isfinite(value):
             return None
@@ -212,6 +214,27 @@ class InfluxTargetWriter:
         retrying it would block everything behind it."""
         return not (isinstance(exc, ApiException) and exc.status in (400, 413))
 
+    async def _salvage(self, batch: list[WritePoint]) -> list[WritePoint]:
+        """InfluxDB refused a batch (400 / 413): write it in halves, so only the
+        points it refuses on their own are dropped. Returns the points still to
+        write when the connection failed meanwhile (retried as usual)."""
+        if len(batch) == 1:
+            logger.error("InfluxDB target %s refused a point, dropped: %s %s=%r",
+                         self.cfg.id, batch[0].measurement, batch[0].field, batch[0].value)
+            self.status.points_refused += 1
+            return []
+        mid = len(batch) // 2
+        left: list[WritePoint] = []
+        for part in (batch[:mid], batch[mid:]):
+            if left:                      # connection lost: keep the rest for the retry
+                left.extend(part)
+                continue
+            try:
+                await self._write_batch(part)
+            except Exception as exc:
+                left = list(part) if self._retryable(exc) else await self._salvage(part)
+        return left
+
     async def _flush_loop(self) -> None:
         # Guard against 0 / negative settings: an empty batch that never waits
         # would spin without ever yielding to the event loop
@@ -234,8 +257,9 @@ class InfluxTargetWriter:
                             if not self.status.connected:
                                 retry_delay = min(retry_delay * 2, 30.0)
                             continue
-                        logger.error("InfluxDB rejected a batch for %s, %d point(s) dropped: %s",
-                                     self.cfg.id, len(self._pending), exc)
+                        self._pending = await self._salvage(self._pending)
+                        if self._pending:
+                            continue
                     self._pending = []
                     retry_delay = 1.0
                     continue
@@ -266,8 +290,9 @@ class InfluxTargetWriter:
                     except Exception as exc:
                         if self._retryable(exc):
                             continue          # kept in _pending, retried above
-                        logger.error("InfluxDB rejected a batch for %s, %d point(s) dropped: %s",
-                                     self.cfg.id, len(batch), exc)
+                        self._pending = await self._salvage(batch)
+                        if self._pending:
+                            continue
                     self._pending = []
 
             except asyncio.CancelledError:
@@ -318,8 +343,8 @@ class InfluxTargetWriter:
             value = _format_value(wp.value)
             if self.cfg.type_suffix:
                 field = wp.field + _field_suffix(wp.value)
-        if value is None:
-            return None
+        if value is None or not wp.measurement or not field:
+            return None                         # InfluxDB refuses an empty name: drop the point alone
         key = (wp.measurement, tuple(sorted(wp.tags.items())), field)
         prefix = self._prefix_cache.get(key)
         if prefix is None:
@@ -421,10 +446,11 @@ class InfluxTargetWriter:
                     )
             else:
                 first_occurrence = self.status.last_error is None
-                self.status.consecutive_failures += 1
                 self.status.last_error = str(exc)
-                if self.status.consecutive_failures >= self.FAILURE_THRESHOLD:
-                    self.status.connected = False
+                if self._retryable(exc):              # a refused point (400) is no connection problem
+                    self.status.consecutive_failures += 1
+                    if self.status.consecutive_failures >= self.FAILURE_THRESHOLD:
+                        self.status.connected = False
                 if first_occurrence and self._on_alarm:
                     self._on_alarm("error", f"influx:{self.cfg.id}",
                                    f"InfluxDB write error ({self.cfg.display_name}): {str(exc)[:120]}")

@@ -214,11 +214,19 @@ class PollingEngine:
                     result[cfg.key] = cached
         return result
 
+    READ_FAILURES_REPORTED = 3       # failed reads in a row before an event and the values go stale
+
+    def _server_name(self, server_id: str) -> str:
+        srv = self._server_by_id.get(server_id)
+        return srv.display_name if srv else server_id
+
     async def _poll_group_loop(
         self, server_id: str, interval_ms: int, subs: list[SubscriptionConfig]
     ) -> None:
         # At least 50 ms: an interval of 0 would poll as fast as the server answers
         interval = max(0.05, interval_ms / 1000.0)
+        failures = 0                  # reads of this group failed in a row
+        last_warn = 0.0
 
         while True:
             try:
@@ -234,6 +242,11 @@ class PollingEngine:
                 # read_node_values chunks internally to stay within the
                 # server's OperationLimits (app/opcua/limits.py).
                 values = await mgr.read_node_values(server_id, node_ids)
+                if failures >= self.READ_FAILURES_REPORTED:
+                    self._state.add_alarm("info", f"opcua:{server_id}",
+                                          f"Reading {len(subs)} signal(s) of {self._server_name(server_id)} "
+                                          f"works again")
+                failures = 0
 
                 # Central tag lookup built once per cycle, not once per value
                 all_tags = {t.id: t for t in self._state.config.tags.tags}
@@ -246,7 +259,20 @@ class PollingEngine:
             except asyncio.CancelledError:
                 return
             except Exception as exc:
-                logger.debug("Poll error group=%s/%sms: %s", server_id, interval_ms, exc)
+                # The server counts as connected but the read fails (node ids gone after a
+                # PLC download, session trouble): visible, and the old values stop being live
+                failures += 1
+                now = time.monotonic()
+                if now - last_warn >= 300:
+                    last_warn = now
+                    logger.warning("Reading %d signal(s) of %s every %s ms fails: %s",
+                                   len(subs), self._server_name(server_id), interval_ms, exc)
+                if failures == self.READ_FAILURES_REPORTED:
+                    for sub in subs:
+                        self._last_values.pop(sub.id, None)
+                    self._state.add_alarm("warning", f"opcua:{server_id}",
+                                          f"Reading {len(subs)} signal(s) of {self._server_name(server_id)} "
+                                          f"fails: {str(exc)[:160]}")
 
     async def _process_value(
         self, sub: SubscriptionConfig, value: Any, mgr: Any, all_tags: dict | None = None
@@ -297,6 +323,11 @@ class PollingEngine:
                 try:
                     value = float(low) if '.' in low else int(low)
                 except (ValueError, TypeError):
+                    if cache_key not in self._unsupported_type_warned:
+                        self._unsupported_type_warned.add(cache_key)
+                        logger.warning("Subscription %s (%s) delivers text (%r): not recorded, only "
+                                       "numbers and true / false are", sub.id, sub.display_name or sub.node_id,
+                                       value[:40])
                     return  # non-numeric string — skip to avoid InfluxDB type conflicts
             else:
                 return  # empty string — skip

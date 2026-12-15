@@ -42,6 +42,7 @@ class InfluxTargetStatus:
     schema_conflicts: list = field(default_factory=list)  # list of "measurement.field (got X, stored as Y)"
     # entry of schema_conflicts → (measurement, field, input type, stored type)
     schema_conflict_details: dict = field(default_factory=dict)
+    points_refused: int = 0     # points InfluxDB refused on their own (bad value or name), dropped
     convert_dropped: int = 0    # values a field type fix could not convert (e.g. text "N/A" to float)
     alerted: bool = False
 

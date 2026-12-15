@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
 from app.config import ReportConfig, ReportSignalConfig, save_reports
 from app.dependencies import get_state
@@ -29,13 +29,21 @@ def _recipients(raw) -> list[str]:
     return [a.strip() for a in items if a and "@" in a]
 
 
+def _bad_recipients(raw) -> list[str]:
+    """Entries that are no e-mail address (they would be dropped without a word)."""
+    items = raw if isinstance(raw, list) else re.split(r"[,;\s]+", str(raw or ""))
+    return [a.strip() for a in items if a and a.strip() and "@" not in a]
+
+
 @router.post("/settings")
 async def save_settings(request: Request, state: RuntimeState = Depends(get_state)):
     form = await request.form()
     cfg = state.config.reports
     send_time = str(form.get("send_time", cfg.send_time)).strip()
-    if _TIME.match(send_time):
-        cfg.send_time = send_time.zfill(5)
+    if not _TIME.match(send_time):
+        return PlainTextResponse(f"Send time '{send_time}' is not a time like 06:30. Nothing was saved: "
+                                 "go back and correct it.", status_code=400)
+    cfg.send_time = send_time.zfill(5)
     if form.get("timezone") in ("local", "utc"):
         cfg.timezone = form.get("timezone")
     save_reports(cfg, state.config_dir)
@@ -50,6 +58,12 @@ async def save_report(request: Request, state: RuntimeState = Depends(get_state)
         signals = [ReportSignalConfig(**s) for s in body.get("signals", []) if s.get("subscription_id")]
     except (TypeError, ValueError) as exc:
         return JSONResponse({"error": f"Invalid signal: {exc}"}, status_code=400)
+    bad = _bad_recipients(body.get("recipients"))
+    if bad:
+        return JSONResponse({"error": f"Not an e-mail address: {', '.join(bad)[:200]}"}, status_code=400)
+    if not _recipients(body.get("recipients")) and any(body.get(k) for k in ("daily", "weekly", "monthly")):
+        return JSONResponse({"error": "Enter at least one recipient: without one the report is never sent"},
+                            status_code=400)
     fields = dict(
         name=(body.get("name") or "Report").strip()[:80],
         daily=bool(body.get("daily")), weekly=bool(body.get("weekly")), monthly=bool(body.get("monthly")),
