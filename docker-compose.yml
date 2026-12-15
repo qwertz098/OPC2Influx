@@ -18,6 +18,8 @@ services:
       - INFLUXDB_TOKEN=${INFLUXDB_TOKEN:-}
       # Site label shown in browser tab and email subjects
       - SITE_NAME=${SITE_NAME:-}
+      # Field type conflicts in InfluxDB: true / false for all targets; empty = setting of each target (on by default)
+      - INFLUX_AUTO_CONVERT=${INFLUX_AUTO_CONVERT:-}
       # SMTP email configuration
       - SMTP_HOST=${SMTP_HOST:-}
       - SMTP_PORT=${SMTP_PORT:-587}

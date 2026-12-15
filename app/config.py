@@ -348,12 +348,32 @@ class InfluxTargetConfig(BaseModel):
     enabled: bool = True
     type_suffix: bool = False   # Append _bool/_float/_integer/_string to field name to avoid schema conflicts
     field_fixes: list[FieldTypeFix] = []   # per field, see FieldTypeFix
-    auto_convert_conflicts: bool = False   # a new field type conflict adds a "convert" fix by itself
+    auto_convert_conflicts: bool = True    # a new field type conflict adds a "convert" fix by itself
     batch: BatchConfig = Field(default_factory=BatchConfig)
     # History: how far back the bucket above reaches (0 = no limit) and buckets
     # with downsampled copies for ranges that are longer or older
     history_raw_days: float = 0
     history_buckets: list[HistoryBucketConfig] = []
+
+
+AUTO_CONVERT_ENV = "INFLUX_AUTO_CONVERT"
+
+
+def auto_convert_env() -> bool | None:
+    """INFLUX_AUTO_CONVERT for all targets: True / False, None when not set (or not readable)."""
+    raw = os.environ.get(AUTO_CONVERT_ENV, "").strip().lower()
+    if raw in ("1", "true", "on", "yes"):
+        return True
+    if raw in ("0", "false", "off", "no"):
+        return False
+    return None
+
+
+def auto_convert_enabled(target: "InfluxTargetConfig") -> bool:
+    """Whether a new field type conflict of this target is converted by itself: the
+    environment variable wins over the setting of the target."""
+    env = auto_convert_env()
+    return target.auto_convert_conflicts if env is None else env
 
 
 def set_field_fix(target: InfluxTargetConfig, measurement: str, field: str, action: str,

@@ -93,8 +93,32 @@ def _conflicting_write(writer):
     asyncio.run(writer._write_batch([WritePoint("PLANT.MBC.Locked", {}, "value", 1, TS)]))
 
 
-def test_conflict_is_listed_with_its_details():
+@pytest.fixture(autouse=True)
+def _no_env(monkeypatch):
+    monkeypatch.delenv("INFLUX_AUTO_CONVERT", raising=False)
+
+
+def test_auto_convert_is_on_by_default_and_the_env_wins(monkeypatch):
+    from app.config import auto_convert_enabled
+    on, off = InfluxTargetConfig(), InfluxTargetConfig(auto_convert_conflicts=False)
+    assert on.auto_convert_conflicts and auto_convert_enabled(on) and not auto_convert_enabled(off)
+    monkeypatch.setenv("INFLUX_AUTO_CONVERT", "false")
+    assert not auto_convert_enabled(on)
+    monkeypatch.setenv("INFLUX_AUTO_CONVERT", "1")
+    assert auto_convert_enabled(off)
+    monkeypatch.setenv("INFLUX_AUTO_CONVERT", "")                     # empty: the target decides
+    assert not auto_convert_enabled(off)
+
+
+def test_env_off_lists_the_conflict(monkeypatch):
+    monkeypatch.setenv("INFLUX_AUTO_CONVERT", "false")
     w = _writer()
+    _conflicting_write(w)
+    assert len(w.status.schema_conflicts) == 1 and w.cfg.field_fixes == []
+
+
+def test_conflict_is_listed_with_its_details():
+    w = _writer(auto_convert_conflicts=False)
     _conflicting_write(w)
     entry = "PLANT.MBC.Locked.value (input: integer, stored: boolean)"
     assert w.status.schema_conflicts == [entry]
@@ -104,7 +128,7 @@ def test_conflict_is_listed_with_its_details():
 
 def test_auto_convert_adds_a_fix_saves_it_and_reports_it():
     saved, alarms = [], []
-    cfg = InfluxTargetConfig(auto_convert_conflicts=True)
+    cfg = InfluxTargetConfig()                                         # on by default
     w = InfluxTargetWriter(cfg, InfluxTargetStatus(), on_alarm=lambda *a, **k: alarms.append(a),
                            on_fix=lambda: saved.append(1))
     _conflicting_write(w)
@@ -165,3 +189,22 @@ async def test_edit_form_sets_auto_convert(async_client):
     await c.post(f"/config/influxdb/{t.id}/update", data={"display_name": "DB", "url": t.url, "org": "o", "bucket": "b",
                                                     "priority": "1", "auto_convert_conflicts": "1"})
     assert state.config.influxdb.targets[0].auto_convert_conflicts
+    await c.post(f"/config/influxdb/{t.id}/update", data={"display_name": "DB", "url": t.url, "org": "o",
+                                                           "bucket": "b", "priority": "1"})
+    assert not state.config.influxdb.targets[0].auto_convert_conflicts
+
+
+@pytest.mark.asyncio
+async def test_edit_form_read_only_when_set_by_env(async_client, monkeypatch):
+    import app.main as main_mod
+    state = main_mod.app.state.runtime
+    c = async_client
+    await c.post("/config/influxdb", data={"display_name": "DB", "url": "http://127.0.0.1:1",
+                                           "token": "t", "org": "o", "bucket": "b"})
+    t = state.config.influxdb.targets[0]
+    monkeypatch.setenv("INFLUX_AUTO_CONVERT", "false")
+    form = (await c.get(f"/config/influxdb/{t.id}/edit")).text
+    assert 'name="auto_convert_conflicts"' not in form and "INFLUX_AUTO_CONVERT" in form and "<b>off</b>" in form
+    await c.post(f"/config/influxdb/{t.id}/update", data={"display_name": "DB", "url": t.url, "org": "o",
+                                                           "bucket": "b", "priority": "1"})
+    assert state.config.influxdb.targets[0].auto_convert_conflicts         # setting kept, env decides
