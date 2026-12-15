@@ -43,6 +43,7 @@
               title="Logarithmic time axis — compresses old data, spreads recent values">⏱ Log Time</button></span>
       {% set shaded_title = "Fill the area under each line" %}{% include "partials/chart_toggles.html" %}
       <span id="statusMsg" class="text-sm text-muted" style="margin-left:auto"></span>
+      {% set share_link = false %}{% include "partials/chart_share_menu.html" %}
       {% set save_title = "Save current signals and settings as a named view" %}{% set embed = true %}{% include "partials/chart_view_bar.html" %}
     </div>
   </div>
@@ -169,8 +170,25 @@
 const STRIP_PREFIXES = {{ strip_prefixes | tojson }};
 </script>
 <script src="/static/js/chart_common.js?v={{ app_version }}"></script>
+<script src="/static/js/chart_share.js?v={{ app_version }}"></script>
 <script>
 const MAX_PTS = 2000;
+const SITE_NAME = {{ (site_name or '') | tojson }};
+
+/** Share menu: the chart as it is now, with the time span of the values shown. */
+function shareSpec() {
+  if (!chart || !selectedSignals.size) return null;
+  let t0 = Infinity, t1 = -Infinity;
+  for (const key of selectedSignals.keys()) {
+    const buf = buffers.get(key) || [];
+    if (buf.length) { t0 = Math.min(t0, buf[0].t); t1 = Math.max(t1, buf[buf.length - 1].t); }
+  }
+  const fmt = t => new Date(t).toLocaleString([], {day: '2-digit', month: '2-digit', year: 'numeric',
+                                                   hour: '2-digit', minute: '2-digit', second: '2-digit'});
+  const span = isFinite(t0) ? `${fmt(t0)} – ${fmt(t1)}` : 'no values yet';
+  return {chart, caption: [SITE_NAME, 'Live', span].filter(Boolean).join(' · '),
+          items: shareLegendItems(selectedSignals, multipliers), file: 'live' + (SITE_NAME ? '_' + SITE_NAME : '')};
+}
 
 let selectedSignals = new Map(); // key → {server_id, node_id, path, name, color, label}
 let buffers         = new Map(); // key → [{t: ms, v: number}]

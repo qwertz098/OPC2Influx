@@ -1,0 +1,25 @@
+{# Copy / download the chart as image; with share_link=true also the view as a link (History). #}
+<details class="share-menu">
+  <summary class="btn btn-tool btn-sm" title="Copy or download the chart as image{% if share_link %}, or copy a link to this view{% endif %}">📋 Share</summary>
+  <div class="share-pop">
+    <div class="share-row">
+      <span class="text-xs text-muted">Copy</span>
+      <button type="button" class="btn btn-ghost btn-xs" onclick="shareImage('png', 'copy')" title="Copy as picture, e.g. into an e-mail, Word or Teams">PNG</button>
+      <button type="button" class="btn btn-ghost btn-xs" onclick="shareImage('svg', 'copy')" title="Copy as vector graphic (SVG text), e.g. into Inkscape, Figma or PowerPoint">SVG</button>
+    </div>
+    <div class="share-row">
+      <span class="text-xs text-muted">Download</span>
+      <button type="button" class="btn btn-ghost btn-xs" onclick="shareImage('png', 'download')">PNG</button>
+      <button type="button" class="btn btn-ghost btn-xs" onclick="shareImage('svg', 'download')">SVG</button>
+    </div>
+    {% if share_link %}
+    <div class="share-sep"></div>
+    <button type="button" class="btn btn-ghost btn-xs" onclick="shareViewLink(this)"
+            title="Link to this view: signals, range, aggregation, scaling. Whoever opens it needs access to this app">🔗 Copy link</button>
+    <label class="text-xs share-check" title="Without: a link to a following &quot;Last …&quot; view shows the last hours when it is opened. With: exactly the time range shown now">
+      <input type="checkbox" class="share-fixed"> Fixed time range
+    </label>
+    <input class="input input-sm share-link" readonly hidden onclick="this.select()">
+    {% endif %}
+  </div>
+</details>
