@@ -62,6 +62,7 @@ The landing page shows a quick overview of the system state:
 
 - **OPC UA Servers** — all configured servers with connection status (green/red dot) and endpoint URL. Errors are shown inline below each server.
 - **InfluxDB Targets** — each target with write mode, row count, last write timestamp, and any errors.
+- **Error Log — InfluxDB Field Type Conflicts** (only when there are any) — fields InfluxDB refused because of their type, each with **Convert to …**, **Write to value_…** and ✕; see [Field type conflicts](#field-type-conflicts).
 - **Activity** — number of active subscriptions and active alarms.
 - **Events** — recent system events (connections, errors, alarm triggers).
 - **Incidents** (collapsed) — incidents over time, for a chosen zoom: hours (48), days (31), weeks (26), months (12) or years (5).
@@ -357,9 +358,7 @@ The **Log booleans as integer 0/1** option is available per server in the server
 - Your InfluxDB bucket already has these fields stored as integers (from a previous version of this app), or
 - You want to apply arithmetic Flux functions (`mean()`, `sum()`) on boolean signals.
 
-> **Schema conflict warning:** InfluxDB locks the field type on the first write. Switching a field between boolean and integer (or any other type combination) causes a `422 Unprocessable Entity` error for that field. The remaining unaffected fields in the same batch **are still written** (InfluxDB partial write). To recover: delete the conflicting field in InfluxDB (Data Explorer → Delete Data) and let the app re-create it with the new type.
->
-> The dashboard lists each conflict with two fixes: **Convert to …** writes every value in the type InfluxDB already has for the field (number to boolean: 0 is false, anything else true; boolean to number 0/1; float to integer rounded; text read as number or true/false/on/off/yes/no; values that cannot be converted are not written and counted), and **Write to value_int** (or `_float`, `_bool`, `_str`) puts values of the other type in a field of their own. **Convert all** does the first for every listed conflict. The fixes apply per measurement and field, from the next write on, and are listed on the InfluxDB page where they can be removed. With **Convert on field type conflicts** (target settings, on by default; `INFLUX_AUTO_CONVERT=true|false` sets it for all targets) a new conflict gets a convert fix by itself and is reported under Events instead of being listed.
+> **Schema conflict warning:** InfluxDB locks the field type on the first write. Switching a field between boolean and integer (or any other type combination) causes a field type conflict. By default the app then converts the values of that field to the stored type; see [Field type conflicts](#field-type-conflicts).
 
 ---
 
@@ -435,6 +434,71 @@ Multiple InfluxDB targets can be configured to write the same data to different 
 The smallest token for normal operation has write and read on the target's bucket and read on the level buckets. With it the app cannot change other buckets, tasks, retention or tokens and cannot create or delete buckets. InfluxDB has no right that only adds values: write on a bucket also allows overwriting and deleting values in that bucket. The app itself only adds new values and never deletes.
 
 **Security note:** Direct tokens are stored in plaintext in `config/influxdb.yaml`. For production deployments, use the "Environment variable" option instead. Inject the actual token via Docker environment variables, `.env` files (excluded from version control), or your deployment platform's secret management.
+
+### Field type conflicts
+
+InfluxDB fixes the type of a field (boolean, integer, unsigned, float or string) with its first value. When the same field later arrives with another type, InfluxDB refuses those values with `422 Unprocessable Entity` ("field type conflict"); all other values of the same write are still stored (partial write).
+
+**Typical causes**
+
+| Situation | Arrives → stored |
+|---|---|
+| **Log booleans as integer 0/1** switched on or off for a server, a Modbus coil read as register, a PLC variable changed from BOOL to INT | integer ↔ boolean |
+| An OPC UA variant that changes between Int32 and Double, a Modbus register switched from `int16` to `float32` | integer ↔ float |
+| A device that sends text such as `"Err"` or `"N/A"` in a fault | string ↔ number |
+
+**What the app does: automatic conversion (default)**
+
+With **Convert on field type conflicts** on (target settings, on by default):
+
+1. A value arrives with another type than InfluxDB has for its field. InfluxDB refuses it; this one batch of that field is lost.
+2. The app reads measurement, field and both types from InfluxDB's answer and adds a rule **convert** for exactly this measurement and field. The rule is saved in `influxdb.yaml` at once and works without a restart.
+3. An entry under **Events** names the field and the conversion, e.g. *Field type conflict on PLANT.MBC.Locked.value (integer arrives, boolean stored): values are now converted to boolean*.
+4. From the next write on, each value of this field is written in the stored type, so the history of the field goes on without a gap.
+
+The rule only concerns this one field of this one measurement on this one InfluxDB target; other fields, measurements and targets are not touched. Values that already have the stored type are written unchanged.
+
+**Conversion rules**
+
+| Stored type | from a number | from a boolean | from text |
+|---|---|---|---|
+| boolean | 0 → `false`, anything else → `true` | — | `true` `1` `on` `yes` → `true`, `false` `0` `off` `no` → `false` (case and spaces ignored) |
+| integer | rounded (2.7 → 3) | `false` → 0, `true` → 1 | read as a number, then rounded |
+| unsigned | rounded; negative values are not written | `false` → 0, `true` → 1 | read as a number, then rounded |
+| float | 5 → 5.0 | `false` → 0.0, `true` → 1.0 | read as a number |
+| string | `"5"`, `"1.5"` | `"true"`, `"false"` | — |
+
+A value that cannot be converted (text `"N/A"` as a number, `NaN` or infinity, a negative value as unsigned) is not written. The InfluxDB page counts these values per target (*… values could not be converted and were not written*); they do not cause a new conflict.
+
+**Deciding yourself**
+
+With the setting off, conflicts are listed on the **Dashboard** (*Error Log — InfluxDB Field Type Conflicts*). Each row offers:
+
+- **Convert to …** — the rule above for this field.
+- **Write to value_int** (or `_float`, `_bool`, `_str`, after the type that arrives) — values of the other type go to a field of their own next to the original one; values of the stored type stay in the original field. Use it when the other type carries information of its own, e.g. fault texts next to measured values.
+- **✕** — dismiss the entry without a rule, e.g. after the field was deleted in InfluxDB (Data Explorer → Delete Data, filtered by measurement and field); InfluxDB then takes the new type with the next value.
+
+**Convert all** above the list adds a convert rule for every listed conflict.
+
+**Rules on the InfluxDB page**
+
+All rules of a target are listed under it on the **InfluxDB** page: field, *converted to …* or *other types to …_int / _float / _bool / _str*, and ✕ to remove a rule. Without the rule, values are written in their own type again — which brings the conflict back unless the field was deleted in InfluxDB first. A rule can be changed by removing it; the next conflict then adds it again (automatic) or lists it again (manual).
+
+**For all targets: `INFLUX_AUTO_CONVERT`**
+
+| Value | Effect |
+|---|---|
+| not set or empty | the setting of each target decides (on by default) |
+| `true` (`1`, `on`, `yes`) | conversion on for every target |
+| `false` (`0`, `off`, `no`) | conversion off for every target: conflicts are listed on the Dashboard |
+
+When the variable is set, the checkbox in the target's edit form is shown read-only with a note; the setting stored for the target is kept and used again once the variable is removed.
+
+**Notes**
+
+- Converting loses information that the stored type cannot hold: integer 2 becomes `true`, float 2.7 becomes integer 3. Choose **Write to value_…** where that matters.
+- **Type-safe field names** (target settings) gives every type its own field (`value_float`, `value_integer`, …) from the start, so conflicts do not arise; rules are then not used.
+- The values of the batch in which a conflict first shows up are lost; a rule acts from the next write on.
 
 ### Retention & Shard-Group Duration
 
