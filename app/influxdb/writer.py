@@ -21,8 +21,8 @@ _CONFLICT_RE = re.compile(
 from influxdb_client.client.influxdb_client_async import InfluxDBClientAsync
 from influxdb_client.rest import ApiException
 
-from app.config import (InfluxTargetConfig, resolve_env, resolve_env_strict, set_field_fix,
-                        UnresolvedEnvVarError)
+from app.config import (InfluxTargetConfig, auto_convert_enabled, resolve_env, resolve_env_strict,
+                        set_field_fix, UnresolvedEnvVarError)
 from app.state import RuntimeState, InfluxTargetStatus
 
 logger = logging.getLogger(__name__)
@@ -375,7 +375,7 @@ class InfluxTargetWriter:
                     msg = body_str
                 for m in _CONFLICT_RE.finditer(msg):
                     field_name, measurement, got, stored = m.group(1), m.group(2), m.group(3), m.group(4)
-                    if self.cfg.auto_convert_conflicts and not self.cfg.type_suffix:
+                    if auto_convert_enabled(self.cfg) and not self.cfg.type_suffix:
                         self._add_fix(measurement, field_name, got, stored)
                         continue
                     entry = f"{measurement}.{field_name} (input: {got}, stored: {stored})"

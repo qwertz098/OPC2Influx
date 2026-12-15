@@ -359,7 +359,7 @@ The **Log booleans as integer 0/1** option is available per server in the server
 
 > **Schema conflict warning:** InfluxDB locks the field type on the first write. Switching a field between boolean and integer (or any other type combination) causes a `422 Unprocessable Entity` error for that field. The remaining unaffected fields in the same batch **are still written** (InfluxDB partial write). To recover: delete the conflicting field in InfluxDB (Data Explorer → Delete Data) and let the app re-create it with the new type.
 >
-> The dashboard lists each conflict with two fixes: **Convert to …** writes every value in the type InfluxDB already has for the field (number to boolean: 0 is false, anything else true; boolean to number 0/1; float to integer rounded; text read as number or true/false/on/off/yes/no; values that cannot be converted are not written and counted), and **Write to value_int** (or `_float`, `_bool`, `_str`) puts values of the other type in a field of their own. **Convert all** does the first for every listed conflict. The fixes apply per measurement and field, from the next write on, and are listed on the InfluxDB page where they can be removed. With **Convert on field type conflicts** (target settings, off by default) a new conflict gets a convert fix by itself and is reported under Events.
+> The dashboard lists each conflict with two fixes: **Convert to …** writes every value in the type InfluxDB already has for the field (number to boolean: 0 is false, anything else true; boolean to number 0/1; float to integer rounded; text read as number or true/false/on/off/yes/no; values that cannot be converted are not written and counted), and **Write to value_int** (or `_float`, `_bool`, `_str`) puts values of the other type in a field of their own. **Convert all** does the first for every listed conflict. The fixes apply per measurement and field, from the next write on, and are listed on the InfluxDB page where they can be removed. With **Convert on field type conflicts** (target settings, on by default; `INFLUX_AUTO_CONVERT=true|false` sets it for all targets) a new conflict gets a convert fix by itself and is reported under Events instead of being listed.
 
 ---
 
@@ -738,6 +738,7 @@ All sensitive values are read from `.env` and never baked into the image. Enviro
 | `APP_DATA_DIR` | `/data` | Data directory |
 | `INFLUXDB_TOKEN` | — | InfluxDB auth token (or any name configured per target) |
 | `SITE_NAME` | — | Site label shown in browser tab and email subjects |
+| `INFLUX_AUTO_CONVERT` | — | `true` / `false`: convert values on new InfluxDB field type conflicts, for all targets (overrides the target setting, which is on by default) |
 | `SMTP_HOST` | — | SMTP server hostname |
 | `SMTP_PORT` | — | SMTP port (e.g. `587`) |
 | `SMTP_TLS` | — | Enable STARTTLS (`true` / `false`) |

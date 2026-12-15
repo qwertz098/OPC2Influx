@@ -6,7 +6,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.config import (
     BatchConfig, InfluxTargetConfig, history_buckets_text, parse_history_buckets, resolve_env_strict,
-    save_influxdb, set_field_fix,
+    save_influxdb, set_field_fix, AUTO_CONVERT_ENV, auto_convert_env,
 )
 from app.dependencies import get_state
 from app.influxdb.bucket_admin import (
@@ -78,6 +78,7 @@ async def edit_target_form(
     return templates.TemplateResponse(request, "partials/influxdb_edit_form.html", {
         "request": request, "t": target,
         "history_buckets_text": history_buckets_text(target.history_buckets),
+        "auto_convert_env": auto_convert_env(), "auto_convert_env_name": AUTO_CONVERT_ENV,
     })
 
 
@@ -153,7 +154,8 @@ async def update_target(
         target.mode = mode
     target.priority = int(form.get("priority", target.priority))
     target.type_suffix = form.get("type_suffix") == "1"
-    target.auto_convert_conflicts = form.get("auto_convert_conflicts") == "1"
+    if auto_convert_env() is None:          # set by the environment: the form shows it read-only
+        target.auto_convert_conflicts = form.get("auto_convert_conflicts") == "1"
     target.history_buckets, target.history_raw_days = buckets, max(0.0, raw_days)
     target.batch.size = max(1, int(form.get("batch_size", target.batch.size)))
     target.batch.flush_interval_ms = max(50, int(form.get("flush_interval_ms", target.batch.flush_interval_ms)))
