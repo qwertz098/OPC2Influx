@@ -141,7 +141,7 @@
         </div>
         <div class="form-group" style="flex:0 0 120px">
           <label class="form-label">Value</label>
-          <input class="input" type="text" name="threshold" value="0" required
+          <input class="input" type="text" name="threshold" pattern="\s*[\-+]?\d+([.,]\d+)?\s*|\s*[Tt][Rr][Uu][Ee]\s*|\s*[Ff][Aa][Ll][Ss][Ee]\s*" title="A number (80.5 or 80,5) or true / false" value="0" required
                  placeholder="1.5 or true/false">
         </div>
         <div class="form-group">
@@ -308,10 +308,10 @@ function filterStaleSubs(val) {
   const matches = _SUBS.filter(s => s.label.toLowerCase().includes(lower)).slice(0, 60);
   if (!matches.length) { dd.style.display = 'none'; return; }
   dd.innerHTML = matches.map(s =>
-    `<div class="sub-dd-item" data-id="${s.id}"
+    `<div class="sub-dd-item" data-id="${esc(s.id)}"
           style="padding:6px 10px;cursor:pointer;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
           onmousedown="pickStaleSub(this)"
-          onmouseover="hiSub(this,true)" onmouseout="hiSub(this,false)">${s.label}</div>`
+          onmouseover="hiSub(this,true)" onmouseout="hiSub(this,false)">${esc(s.label)}</div>`
   ).join('');
   const inp = document.getElementById('stale-sub-display');
   const rect = inp.getBoundingClientRect();
@@ -379,6 +379,8 @@ function alarmRuleEdit(id) {
     .then(html => { document.getElementById('alarm-edit-cell-' + id).innerHTML = html; });
 }
 
+// Signal names come from devices (OPC UA DisplayName): always escape them before innerHTML
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const _SUBS = [{% for sub in subscriptions %}{id:{{ sub.id | tojson }},label:{{ ((sub.display_name or sub.node_id) + ' · ' + sub.influxdb.measurement + '.' + sub.influxdb.field_name) | tojson }}},{% endfor %}];
 let _subActive = -1;
 
@@ -389,10 +391,10 @@ function filterSubs(val) {
   const matches = _SUBS.filter(s => s.label.toLowerCase().includes(lower)).slice(0, 60);
   if (!matches.length) { dd.style.display = 'none'; return; }
   dd.innerHTML = matches.map(s =>
-    `<div class="sub-dd-item" data-id="${s.id}"
+    `<div class="sub-dd-item" data-id="${esc(s.id)}"
           style="padding:6px 10px;cursor:pointer;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
           onmousedown="pickSub(this)"
-          onmouseover="hiSub(this,true)" onmouseout="hiSub(this,false)">${s.label}</div>`
+          onmouseover="hiSub(this,true)" onmouseout="hiSub(this,false)">${esc(s.label)}</div>`
   ).join('');
   // Position below the input — same pattern as chart dropdown
   const inp = document.getElementById('sub-display');

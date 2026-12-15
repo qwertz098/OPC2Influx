@@ -3,19 +3,21 @@
       {% if error %}
       <div class="alert alert-warn mb-3">
         <strong>Could not read current retention from InfluxDB:</strong> {{ error }}
-        <br>You can still set new values below — they will be applied when you submit.
+        <br>Enter the retention you want below; it is applied when you submit.
       </div>
       {% endif %}
       <form hx-post="/config/influxdb/{{ t.id }}/retention"
             hx-target="#retention-result-{{ t.id | slugify }}"
             hx-swap="innerHTML"
-            hx-indicator="#retention-spinner-{{ t.id | slugify }}">
+            hx-indicator="#retention-spinner-{{ t.id | slugify }}"
+            oninput="retentionConfirm(this)">
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Retention Duration (days)</label>
-            <input class="input input-sm" type="number" name="retention_days" min="0" step="1"
-                   value="{{ (current.every_seconds / 86400) | round(2) if current.every_seconds else 0 }}">
-            <span class="form-hint">0 = keep data forever</span>
+            {% set cur_days = ((current.every_seconds / 86400) | round(2)) if current.every_seconds else 0 %}
+            <input class="input input-sm" type="number" name="retention_days" min="0" step="any" required
+                   value="{{ '' if error else cur_days }}" data-current="{{ '' if error else cur_days }}">
+            <span class="form-hint">0 = keep data forever. A shorter retention makes InfluxDB delete older data.</span>
           </div>
         </div>
         <div class="form-row">
@@ -42,3 +44,14 @@
       </form>
     </div>
 </td>
+<script>
+// Shorter retention deletes data in InfluxDB: ask first (data-confirm, see app.js)
+function retentionConfirm(form) {
+  const inp = form.querySelector('[name=retention_days]');
+  const now = parseFloat(inp.value), cur = inp.dataset.current === '' ? null : parseFloat(inp.dataset.current);
+  const shorter = now > 0 && (cur === null || cur === 0 || now < cur);
+  if (shorter) form.dataset.confirm = `Keep data for ${now} days? InfluxDB deletes everything older than that`
+      + (cur ? ` (now ${cur} days)` : '') + '. This cannot be undone.';
+  else delete form.dataset.confirm;
+}
+</script>

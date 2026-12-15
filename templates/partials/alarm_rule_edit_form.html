@@ -22,7 +22,7 @@
         </div>
         <div class="form-group" style="flex:0 0 120px">
           <label class="form-label">Value</label>
-          <input class="input" type="text" name="threshold" value="{{ rule.threshold }}" required>
+          <input class="input" type="text" name="threshold" pattern="\s*[\-+]?\d+([.,]\d+)?\s*|\s*[Tt][Rr][Uu][Ee]\s*|\s*[Ff][Aa][Ll][Ss][Ee]\s*" title="A number (80.5 or 80,5) or true / false" value="{{ rule.threshold }}" required>
         </div>
         <div class="form-group">
           <label class="form-label">Name</label>

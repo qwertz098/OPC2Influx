@@ -674,11 +674,13 @@ The Alerts page (**Watchdog & Alarm Rules**) covers the watchdog, alarm rules, t
 
 ### Watchdog
 
-The watchdog monitors the gap between data writes and triggers an email alert when no new values have been written for a configurable duration. Useful for detecting silent failures (server disconnect, polling stall, network outage).
+The watchdog monitors the gap between data writes and triggers an email alert when no new values have been written for a configurable duration. Useful for detecting silent failures (server disconnect, polling stall, network outage). Every loss and recovery is mailed (the watchdog keeps its own state, so a second outage soon after the first is mailed too); a mail that fails because the SMTP server cannot be reached is sent again every 5 minutes until it goes out.
 
 ### Alarm Rules
 
-Define threshold conditions on any subscribed signal (e.g. `TotalPower_kW > 100`). When the condition becomes true the alarm activates; when it clears the alarm deactivates. Active alarms are shown on the Dashboard.
+Define threshold conditions on any subscribed signal (e.g. `TotalPower_kW > 100`). When the condition becomes true the alarm activates; when it clears the alarm deactivates. Active alarms are shown on the Dashboard. The threshold is a number (`80.5`; a decimal comma `80,5` is accepted) or `true` / `false`; anything else is refused when the rule is saved.
+
+**Value history:** while the rows after an alarm are collected, the condition keeps being checked (the alarm output on the Outputs page follows it); an occurrence in that time is listed under Events and alerted afterwards like one within the cooldown.
 
 **Once (latch)** fires once when the condition becomes true and again only after it has cleared; without latch (**repeat**) the rule fires again every cooldown while the condition holds.
 

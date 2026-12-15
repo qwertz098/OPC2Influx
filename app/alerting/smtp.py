@@ -50,34 +50,38 @@ class AlertManager:
 
     async def send_alert(self, key: str, subject: str, body: str, html: Optional[str] = None,
                          attachments: Optional[list[tuple[str, str]]] = None,
-                         cooldown: float = COOLDOWN_SECONDS) -> None:
+                         cooldown: float = COOLDOWN_SECONDS) -> bool:
         """Send an alert email, suppressing duplicates within ``cooldown`` seconds
         (0: the caller decides itself how often it alerts, e.g. an alarm rule
         with its own latch / cooldown).
-        attachments: (file name, text) pairs, e.g. a CSV file."""
+        attachments: (file name, text) pairs, e.g. a CSV file.
+        Returns False only when sending failed (SMTP error): the caller may try again.
+        """
         now = datetime.now(timezone.utc)
         last = self._last_sent.get(key)
         if cooldown > 0 and last and (now - last) < timedelta(seconds=cooldown):
             logger.debug("Alert suppressed (cooldown): %s", key)
-            return
+            return True
 
         cfg = effective_smtp(self._cfg)
         if not cfg.enabled:
             logger.debug("Email disabled — alert dropped: %s", subject)
-            return
+            return True
 
         if not cfg.host or not cfg.to_addresses:
             logger.warning("SMTP not configured — alert dropped: %s", subject)
-            return
+            return True
 
         try:
             await self._send(subject, body, html=html, attachments=attachments)
             self._last_sent[key] = now
             logger.info("Alert sent: %s", subject)
+            return True
         except Exception as exc:
             logger.error("Failed to send alert email: %s", exc)
             if self._on_log:
                 self._on_log("error", "smtp", f"Email send failed: {exc}")
+            return False
 
     async def send_test(self) -> str:
         """Send a test email and return 'ok' or an error message."""

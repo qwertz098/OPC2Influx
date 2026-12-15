@@ -81,6 +81,8 @@ async def restore_backup(
     state.config = load_config(config_dir)
     if state.alert_manager:
         state.alert_manager.update_config(state.config.alerts.smtp)
+    from app.main import effective_site_name, update_site_name
+    update_site_name(effective_site_name(state.config.app_settings.site_name))
     if state.opcua_manager:
         await state.opcua_manager.reconcile()
     if state.polling_engine:
