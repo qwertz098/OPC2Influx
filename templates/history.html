@@ -75,6 +75,7 @@
       <span style="margin-left:auto"></span>
       <button type="button" class="btn btn-tool btn-sm" onclick="openHistoryExport()"
               title="Download the selected signals of the visible time window as CSV, read from InfluxDB">Export CSV</button>
+      {% set share_link = true %}{% include "partials/chart_share_menu.html" %}
       {% set save_title = "Save signals, multipliers and range length as a named view" %}{% set embed = false %}{% include "partials/chart_view_bar.html" %}
     </div>
     <div class="hist-status" id="statusMsg"></div>
@@ -166,7 +167,9 @@
 const STRIP_PREFIXES = {{ strip_prefixes | tojson }};
 </script>
 <script src="/static/js/chart_common.js?v={{ app_version }}"></script>
+<script src="/static/js/chart_share.js?v={{ app_version }}"></script>
 <script>
+const SITE_NAME = {{ (site_name or '') | tojson }};
 // ─── State ───────────────────────────────────────────────────────────────────
 const OVERVIEW_POINTS = 300;
 const FOLLOW_MS = 10000;
@@ -766,6 +769,49 @@ function saveState() {
   try { sessionStorage.setItem(SS_KEY, JSON.stringify(state)); } catch {}
 }
 
+// ─── Share: image and link ───────────────────────────────────────────────────
+function shareSpec() {
+  if (!chart || !selectedSignals.size || !win) return null;
+  const agg = document.getElementById('aggSel');
+  const caption = [SITE_NAME, `${fmtTime(win[0])} – ${fmtTime(win[1])}`,
+                   agg.options[agg.selectedIndex].text].filter(Boolean).join(' · ');
+  return {chart, caption, items: shareLegendItems(selectedSignals, multipliers),
+          file: 'history' + (SITE_NAME ? '_' + SITE_NAME : '')};
+}
+
+/** The view as a link. Following "Last …" stays relative unless fixed: the link then
+ *  shows the last hours when opened; otherwise the range shown now. */
+async function shareLink(fixed) {
+  if (!selectedSignals.size) throw new Error('select signals first');
+  const relative = !fixed && mode === 'last' && presetSec && followTimer;
+  const view = {
+    v: 1,
+    signals: Array.from(selectedSignals.entries()),
+    multipliers: Array.from(multipliers.entries()),
+    autoScaleMode, autoScaleR, shadedMode, yRange: readYRanges(),
+    agg: document.getElementById('aggSel').value,
+    target: document.getElementById('targetSel')?.value || null,
+    ...(relative ? {mode: 'last', presetSec, follow: true}
+                 : {mode: 'fromto', presetSec: 0, range: [Math.round(win[0]), Math.round(win[1])], follow: false}),
+  };
+  return location.origin + '/chart/history#view=' + await encodeView(view);
+}
+
+/** A view opened by link replaces the stored one; the link is taken off the address bar. */
+async function takeSharedView() {
+  const m = location.hash.match(/^#view=(.+)$/);
+  if (!m) return;
+  try {
+    const view = await decodeView(m[1]);
+    if (view.range) view.win = [...view.range];
+    sessionStorage.setItem(SS_KEY, JSON.stringify(view));
+  } catch (e) {
+    showToast('The link to this view cannot be read: ' + e.message, 'error');
+  }
+  history.replaceState(null, '', location.pathname + location.search);
+}
+window.addEventListener('hashchange', () => { if (location.hash.startsWith('#view=')) location.reload(); });
+
 function restoreState() {
   let state;
   try { state = JSON.parse(sessionStorage.getItem(SS_KEY) || 'null'); } catch { state = null; }
@@ -875,7 +921,7 @@ const _now = Date.now();
 document.getElementById('fromInp').value = toLocalInput(_now - 6 * 36e5);
 document.getElementById('toInp').value = toLocalInput(_now);
 document.getElementById('startInp').value = toLocalInput(_now - 2 * 36e5);
-restoreState();
+takeSharedView().then(restoreState);
 _refreshViewDropdown();
 </script>
 {% endblock %}

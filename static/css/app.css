@@ -772,3 +772,19 @@ input.input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; 
 /* Incidents chart: tall enough to tell close times apart */
 .inc-chart { height: 460px; }
 @media (max-width: 700px) { .inc-chart { height: 360px; } }
+
+/* --- Chart share menu (Chart, History) --- */
+.share-menu { position: relative; }
+.share-menu > summary { list-style: none; cursor: pointer; }
+.share-menu > summary::-webkit-details-marker { display: none; }
+.share-pop {
+  position: fixed; z-index: 500; min-width: 220px;   /* placed by chart_share.js */
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.18);
+}
+.share-row { display: flex; align-items: center; gap: 4px; }
+.share-row > span { width: 64px; }
+.share-sep { border-top: 1px solid var(--border); margin: 2px 0; }
+.share-check { display: flex; align-items: center; gap: 6px; }
+.share-link { width: 100%; font-family: var(--mono); font-size: 11px; }
