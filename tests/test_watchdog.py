@@ -72,8 +72,9 @@ async def test_connection_alert_names_the_protocol():
     ]
     mails, alarms = [], []
 
-    async def send_alert(key, subject, body):
+    async def send_alert(key, subject, body, cooldown=None):
         mails.append(body)
+        return True
 
     def status():
         return NS(connected=False, alerted=False, last_error="refused", reconnect_attempts=3)

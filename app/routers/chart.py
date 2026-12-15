@@ -628,7 +628,9 @@ async def read_nodes(request: Request, state: RuntimeState = Depends(get_state))
             if key in wanted and key not in cached and sub.id in lv:
                 raw = lv[sub.id]
                 try:
-                    cached[key] = float(int(raw) if isinstance(raw, bool) else raw)
+                    number = float(int(raw) if isinstance(raw, bool) else raw)
+                    if math.isfinite(number):          # NaN (sensor fault) is not JSON: skip it
+                        cached[key] = number
                 except (TypeError, ValueError):
                     pass
 
@@ -647,7 +649,9 @@ async def read_nodes(request: Request, state: RuntimeState = Depends(get_state))
             )
             for node_id, raw in zip(node_ids, raws):
                 try:
-                    live[(server_id, node_id)] = float(int(raw) if isinstance(raw, bool) else raw)
+                    number = float(int(raw) if isinstance(raw, bool) else raw)
+                    if math.isfinite(number):
+                        live[(server_id, node_id)] = number
                 except (TypeError, ValueError):
                     pass
         except Exception as exc:

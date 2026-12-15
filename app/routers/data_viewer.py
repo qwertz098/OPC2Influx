@@ -124,7 +124,9 @@ async def query_data(
             where = " AND ".join(where_clauses)
             params.append(limit)
             sql = (
-                f"SELECT time, CAST({qcol} AS REAL) "
+                # booleans are stored as the text True / False: 1 / 0 (a plain cast gives 0 for both)
+                f"SELECT time, CASE WHEN {qcol} IN ('True', 'true') THEN 1.0 "
+                f"WHEN {qcol} IN ('False', 'false') THEN 0.0 ELSE CAST({qcol} AS REAL) END "
                 f"FROM {qtable} "
                 f"WHERE {where} "
                 f"ORDER BY time "

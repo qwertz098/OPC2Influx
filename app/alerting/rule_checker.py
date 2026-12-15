@@ -30,6 +30,20 @@ def _as_bool(raw) -> bool:
     return str(raw).strip().lower() in ("true", "1", "yes")
 
 
+def parse_threshold(text: str) -> str:
+    """A threshold as stored: a number ("80.5"; a decimal comma "80,5" is
+    accepted) or true / false. ValueError for anything else."""
+    t = str(text).strip()
+    if t.lower() in ("true", "false"):
+        return t.lower()
+    if t.count(",") == 1 and "." not in t:
+        t = t.replace(",", ".")
+    number = float(t)                       # ValueError for text, also "nan" / "inf" below
+    if number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(text)
+    return t
+
+
 def _evaluate(raw, condition: str, threshold_str: str) -> bool:
     """Return True if the alarm condition is met.
 
@@ -45,7 +59,7 @@ def _evaluate(raw, condition: str, threshold_str: str) -> bool:
         num_val = 1.0 if _as_bool(raw) else 0.0
     else:
         try:
-            num_thresh = float(t)
+            num_thresh = float(parse_threshold(t))
             if isinstance(raw, str) and raw.strip().lower() in ("true", "false"):
                 num_val = 1.0 if raw.strip().lower() == "true" else 0.0
             else:
@@ -135,8 +149,6 @@ class AlarmRuleChecker:
                 h = rule.history
                 self.history.sample(rule.id, tick_now, state,
                                     self.history_signals(rule), h.pre_seconds, h.step_seconds)
-            if rule.id in self.busy:
-                continue    # rows after an alarm are being collected: no new alarm meanwhile
             raw = last_values.get(rule.subscription_id)
             if raw is None:
                 continue
@@ -179,6 +191,20 @@ class AlarmRuleChecker:
                 since = condition_since.get(rule.id, now)
                 if (now - since).total_seconds() < rule.alert_delay_seconds:
                     continue
+
+            # Rows after the last alarm are being collected: the condition is
+            # tracked above (Modbus alarm output, latch), but no new alarm yet.
+            # A new occurrence meanwhile is listed and alerted afterwards like
+            # one within the cooldown.
+            if rule.id in self.busy:
+                if not condition_was_active.get(rule.id, False):
+                    condition_was_active[rule.id] = True
+                    self.pending.add(rule.id)
+                    state.add_alarm("info", "alarm",
+                                    f"{label}: {raw} {rule.condition} {rule.threshold} again while the "
+                                    f"value history of the last alarm is collected, no alert sent",
+                                    subject=label, incident=True)
+                continue
 
             # Cooldown applies to both modes: after an alert the rule stays
             # quiet this long. A new occurrence meanwhile (condition came

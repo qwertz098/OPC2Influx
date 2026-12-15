@@ -373,15 +373,31 @@ class InfluxTargetWriter:
                     msg = json.loads(body_str).get("message", body_str)
                 except Exception:
                     msg = body_str
+                fixed: set[tuple[str, str]] = set()      # converted by itself from now on
+                listed = False                            # left to the user (dashboard)
                 for m in _CONFLICT_RE.finditer(msg):
                     field_name, measurement, got, stored = m.group(1), m.group(2), m.group(3), m.group(4)
                     if auto_convert_enabled(self.cfg) and not self.cfg.type_suffix:
                         self._add_fix(measurement, field_name, got, stored)
+                        fixed.add((measurement, field_name))
                         continue
+                    listed = True
                     entry = f"{measurement}.{field_name} (input: {got}, stored: {stored})"
                     self.status.schema_conflict_details[entry] = (measurement, field_name, got, stored)
                     if entry not in self.status.schema_conflicts:
                         self.status.schema_conflicts.append(entry)
+                if fixed:
+                    # The refused points of the converted fields once more, now converted
+                    again = [line for line in map(self._to_line,
+                                                  (wp for wp in batch if (wp.measurement, wp.field) in fixed))
+                             if line is not None]
+                    try:
+                        if again:
+                            await write_api.write(bucket=self.cfg.bucket, org=self.cfg.org, record=again)
+                    except Exception as exc2:
+                        logger.warning("InfluxDB target %s: converted points not written: %s", self.cfg.id, exc2)
+                    if not listed:
+                        return                            # handled: no error state, no "delete the field"
                 first_occurrence = self.status.last_error is None
                 self.status.last_error = (
                     f"Schema conflict (422): field type mismatch — affected points dropped. "
@@ -473,6 +489,9 @@ class InfluxWriterPool:
                 self._state.influx_status.pop(tid, None)
 
         for tid, cfg in configured.items():
+            if tid in self._writers and self._writers[tid].cfg is not cfg \
+                    and not self._writers[tid].config_changed(cfg):
+                self._writers[tid].cfg = cfg      # same settings, new object (restore): no restart
             if tid in self._writers and self._writers[tid].config_changed(cfg):
                 # Settings changed (edit or backup restore) — restart writer
                 await self._writers[tid].stop()

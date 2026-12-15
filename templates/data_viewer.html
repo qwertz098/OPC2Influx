@@ -114,11 +114,11 @@ function filterSignals(query) {
   dd.innerHTML = filtered.slice(0, 50).map(s => {
     const key = sigKey(s);
     const active = selectedSignals.has(key);
-    return `<div class="sig-option ${active ? 'active' : ''}" data-key="${key}"
+    return `<div class="sig-option ${active ? 'active' : ''}" data-key="${esc(key)}"
                  style="padding:.4rem .75rem;cursor:pointer;font-size:.83rem;
                         background:${active ? 'var(--primary-bg,#e8f0fe)' : 'var(--surface,#fff)'};
                         border-bottom:1px solid var(--border)">
-              ${s.label}
+              ${esc(s.label)}
             </div>`;
   }).join('');
 
@@ -131,6 +131,8 @@ function filterSignals(query) {
   dd.style.display = 'block';
 }
 
+// Signal names come from devices: always escape them before innerHTML
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 function sigKey(s) { return `${s.db}|${s.table}|${s.col}`; }
 
 function toggleSignal(s) {

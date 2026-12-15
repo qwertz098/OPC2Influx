@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -12,12 +13,12 @@ from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
 from app.config import ModbusServerOutputConfig, ModbusWriteConfig, OutputPointConfig, save_outputs
-from app.dependencies import get_state
+from app.dependencies import get_state, require_json_post
 from app.modbus.codec import AREAS, TYPES, register_count
 from app.outputs.modbus_out import footprint, label_of, overlaps, point_type
 from app.state import RuntimeState
 
-router = APIRouter(prefix="/outputs")
+router = APIRouter(prefix="/outputs", dependencies=[Depends(require_json_post)])   # see require_json_post
 templates = Jinja2Templates(directory="templates")
 
 MODICON = {"coil": 1, "discrete": 10001, "input": 30001, "holding": 40001}
@@ -432,6 +433,13 @@ async def write_delete(write_id: str, state: RuntimeState = Depends(get_state)):
     return {"ok": True}
 
 
+def _shown(v):
+    """A value for the JSON answer: floats to 6 digits, NaN / infinity (not JSON) as None."""
+    if isinstance(v, float):
+        return float(f"{v:.6g}") if math.isfinite(v) else None
+    return v
+
+
 @router.get("/values")
 async def values(state: RuntimeState = Depends(get_state)):
     svc = state.modbus_output
@@ -442,14 +450,14 @@ async def values(state: RuntimeState = Depends(get_state)):
         v = svc.values.get(p.id)
         rec = svc.received.get(p.id)
         valid = bool(svc.bank.discrete.get(p.status_address)) if p.status_address is not None else None
-        out[p.id] = {"value": float(f"{v:.6g}") if isinstance(v, float) else v, "valid": valid,
+        out[p.id] = {"value": _shown(v), "valid": valid,
                      "written": rec[1].isoformat() if rec else None}
     writes = {}
     wr = state.modbus_writer
     for t in state.config.outputs.modbus_writes.targets:
         r = wr.results.get(t.id) if wr else None
         v = r.value if r else None
-        writes[t.id] = {"value": float(f"{v:.6g}") if isinstance(v, float) else v,
+        writes[t.id] = {"value": _shown(v),
                         "at": r.at.isoformat() if r and r.at else None, "error": r.error if r else "",
                         "status": r.status if r else None}
     return {"status": svc.status(), "points": out, "writes": writes,

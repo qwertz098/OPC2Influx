@@ -3,9 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from app.alerting.rule_checker import parse_threshold
 from app.config import AlarmHistoryConfig, AlarmHistorySignalConfig, AlarmRuleConfig, save_alarm_rules
 from app.dependencies import get_state
 from app.state import RuntimeState
@@ -55,6 +56,26 @@ router = APIRouter(prefix="/config/alarm-rules")
 templates = Jinja2Templates(directory="templates")
 
 
+def _checked(form, rule: AlarmRuleConfig) -> dict:
+    """Condition, threshold, cooldown and delay of the form, checked (ValueError
+    with a message for the user); missing fields keep the values of `rule`."""
+    condition = form.get("condition", rule.condition)
+    if condition not in ("<", "=", ">", "<>"):
+        raise ValueError(f"Condition: {condition!r} is not one of < = > <>")
+    try:
+        threshold = parse_threshold(form.get("threshold", rule.threshold))
+    except ValueError:
+        raise ValueError(f"Threshold: {form.get('threshold')!r} is not a number (e.g. 80.5 or 80,5) "
+                         f"or true / false") from None
+    try:
+        cooldown = int(form.get("cooldown_seconds") or rule.cooldown_seconds)
+        delay = int(form.get("alert_delay_seconds") or 0)
+    except ValueError:
+        raise ValueError("Cooldown and delay must be whole seconds") from None
+    return {"condition": condition, "threshold": threshold,
+            "cooldown_seconds": max(1, cooldown), "alert_delay_seconds": max(0, delay)}
+
+
 @router.get("")
 async def list_rules():
     return RedirectResponse("/config/alerts", status_code=302)
@@ -63,13 +84,14 @@ async def list_rules():
 @router.post("")
 async def add_rule(request: Request, state: RuntimeState = Depends(get_state)):
     form = await request.form()
+    try:
+        checked = _checked(form, AlarmRuleConfig())
+    except ValueError as exc:
+        return PlainTextResponse(f"{exc}. Go back and correct the entry.", status_code=400)
     rule = AlarmRuleConfig(
         name=form.get("name", "").strip(),
         subscription_id=form.get("subscription_id", "").strip(),
-        condition=form.get("condition", ">"),
-        threshold=form.get("threshold", "0").strip(),
-        cooldown_seconds=int(form.get("cooldown_seconds") or 300),
-        alert_delay_seconds=int(form.get("alert_delay_seconds") or 0),
+        **checked,
         latch=form.get("latch") == "true",
         send_email=form.get("send_email") == "true",
         quiet_setup=form.get("quiet_setup") == "true",
@@ -100,12 +122,14 @@ async def update_rule(rule_id: str, request: Request, state: RuntimeState = Depe
     form = await request.form()
     for rule in state.config.alarm_rules.rules:
         if rule.id == rule_id:
+            try:                            # checked first: nothing is changed on an error
+                checked = _checked(form, rule)
+            except ValueError as exc:
+                return PlainTextResponse(f"{exc}. Go back and correct the entry.", status_code=400)
             rule.name = form.get("name", rule.name).strip()
             rule.subscription_id = form.get("subscription_id", rule.subscription_id).strip()
-            rule.condition = form.get("condition", rule.condition)
-            rule.threshold = form.get("threshold", rule.threshold).strip()
-            rule.cooldown_seconds = int(form.get("cooldown_seconds") or rule.cooldown_seconds)
-            rule.alert_delay_seconds = int(form.get("alert_delay_seconds") or 0)
+            for key, value in checked.items():
+                setattr(rule, key, value)
             rule.latch = form.get("latch") == "true"
             rule.send_email = form.get("send_email") == "true"
             rule.quiet_setup = form.get("quiet_setup") == "true"
