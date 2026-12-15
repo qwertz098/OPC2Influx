@@ -258,3 +258,24 @@ def test_scan_now_returns_while_the_scan_goes_on(monkeypatch):
         assert not done.is_set() and sc._started
         await asyncio.wait_for(done.wait(), 1)
     asyncio.run(go())
+
+
+# ── OPC UA browser: the browse session is dropped with the main session ──────
+def test_lost_session_also_drops_the_browse_session(monkeypatch):
+    from app.opcua import client as client_mod
+    from app.opcua.client import OpcUaClientManager
+    from app.state import ServerStatus
+    mgr = OpcUaClientManager.__new__(OpcUaClientManager)
+    mgr._state = NS(server_status={"s": ServerStatus(connected=True)})
+    mgr._clients, mgr._node_cache = {"s": object()}, {}
+    dropped = []
+    monkeypatch.setattr(mgr, "discard_browse_client", dropped.append, raising=False)
+
+    async def no_wait(_):
+        return None
+    monkeypatch.setattr(client_mod.asyncio, "sleep", no_wait)
+
+    async def gone(_):
+        raise ConnectionError("client is disconnected")
+    asyncio.run(mgr._wait_until_disconnected("s", NS(get_namespace_index=gone)))
+    assert dropped == ["s"] and "s" not in mgr._clients

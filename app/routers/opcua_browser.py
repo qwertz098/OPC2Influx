@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, Request, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.templating import Jinja2Templates
 
 from app.config import (
@@ -13,7 +13,7 @@ from app.config import (
     PollingConfig, SubTagActivation, save_subscriptions, save_dynamic_folders,
 )
 from app.dependencies import get_state
-from app.opcua.browser import get_children, find_siblings
+from app.opcua.browser import BrowseError, browse_error_row, get_children, find_siblings
 from app.state import RuntimeState
 
 logger = logging.getLogger(__name__)
@@ -124,7 +124,12 @@ async def browse_nodes(
     if mgr is None:
         return HTMLResponse('<li class="text-red-500 p-2">OPC UA manager not initialized</li>')
 
-    nodes = await get_children(mgr, server_id, node_id, parent_path=parent_path)
+    try:
+        nodes = await get_children(mgr, server_id, node_id, parent_path=parent_path)
+    except BrowseError as exc:
+        return HTMLResponse(browse_error_row(exc))
+    if not nodes:
+        return HTMLResponse('<li class="node-empty text-muted text-sm">(no child nodes)</li>')
     return templates.TemplateResponse(request, "partials/node_row.html", {
         "request": request,
         "nodes": nodes,
@@ -166,7 +171,11 @@ async def subscribe_folder(request: Request, state: RuntimeState = Depends(get_s
         defaults = srv.polling_defaults if srv else ServerPollingDefaults()
         subscribed_ids = {s.node_id for s in state.config.subscriptions.subscriptions if s.server_id == server_id}
 
-        nodes = await _get_all_variables(mgr, server_id, node_id, browse_path)
+        try:
+            nodes = await _get_all_variables(mgr, server_id, node_id, browse_path)
+        except BrowseError as exc:
+            return PlainTextResponse(f"Browsing the folder failed: {exc}. Nothing was subscribed.",
+                                     status_code=502)
         for n in nodes:
             if n.node_id in subscribed_ids:
                 continue

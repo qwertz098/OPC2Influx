@@ -25,7 +25,7 @@ from app.config import (
 )
 from app.dependencies import get_state
 from app.influxdb.flux import field_filter, flux_str
-from app.opcua.browser import get_children
+from app.opcua.browser import BrowseError, browse_error_row, get_children
 from app.sqlite.export import EXCEL_FORMATS, FORMATS, _format_value
 from app.state import RuntimeState
 
@@ -500,7 +500,10 @@ async def chart_browse_nodes(
     mgr = state.opcua_manager
     if mgr is None:
         return HTMLResponse('<li class="text-muted p-2">OPC UA manager not initialized</li>')
-    nodes = await get_children(mgr, server_id, node_id, parent_path=parent_path)
+    try:
+        nodes = await get_children(mgr, server_id, node_id, parent_path=parent_path)
+    except BrowseError as exc:
+        return HTMLResponse(browse_error_row(exc))
     return templates.TemplateResponse(request, "partials/chart_node_row.html", {
         "request": request,
         "nodes": nodes,

@@ -263,3 +263,37 @@ async def test_browse_paged_respects_hard_page_cap():
     # First page + (_MAX_BROWSE_PAGES - 1) BrowseNext pages, then one release call
     assert client.uaclient.browse_next_calls == browser_module._MAX_BROWSE_PAGES - 1
     assert len(refs) == browser_module._MAX_BROWSE_PAGES
+
+
+class _StaleThenFreshManager(_MockClientManager):
+    """The cached browse session is dead (PLC rebooted meanwhile); after a
+    discard the manager hands out a working one, as OpcUaClientManager does."""
+
+    def __init__(self, good, dead):
+        super().__init__(good)
+        self._browse = dead
+
+    async def get_browse_client(self, server_id: str):
+        return self._browse
+
+    def discard_browse_client(self, server_id: str) -> None:
+        super().discard_browse_client(server_id)
+        self._browse = self._client
+
+
+async def test_dead_browse_session_is_replaced(ua_client, opcua_server):
+    """Was: an empty tree, without an error, until the app was restarted."""
+    dead = Client(url=opcua_server._test_endpoint)          # never connected
+    mgr = _StaleThenFreshManager(ua_client, dead)
+    children = await get_children(mgr, "test", node_id=None)
+    assert children and mgr.discarded_browse_clients == ["test"]
+
+
+async def test_browse_failure_is_an_error_not_an_empty_folder(opcua_server):
+    from app.opcua.browser import BrowseError, browse_error_row
+    dead = Client(url=opcua_server._test_endpoint)
+    mgr = _StaleThenFreshManager(dead, dead)
+    with pytest.raises(BrowseError):
+        await get_children(mgr, "test", node_id=None)
+    assert "Browsing failed" in browse_error_row(BrowseError("x<y"))
+    assert "x&lt;y" in browse_error_row(BrowseError("x<y"))

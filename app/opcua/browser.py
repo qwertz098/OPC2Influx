@@ -153,6 +153,18 @@ _MAX_BROWSE_PAGES = 3
 _BROWSE_PAGE_TIMEOUT = 20
 
 
+class BrowseError(Exception):
+    """Browsing a node failed (no connection, timeout, Bad status): not the same
+    as a node without children."""
+
+
+def browse_error_row(exc: Exception) -> str:
+    """Tree row that says why a node shows no children."""
+    from html import escape
+    return ('<li class="node-error text-sm" style="color:var(--red);padding:4px 8px">'
+            f'Browsing failed: {escape(str(exc))[:200]}. Click ↻ on the server row to try again.</li>')
+
+
 async def _browse_paged(client, node: Node, page_size: int | None = None) -> tuple[list, bool]:
     """Browse one node's children with a hard page cap.
 
@@ -178,7 +190,11 @@ async def _browse_paged(client, node: Node, page_size: int | None = None) -> tup
         results = await asyncio.wait_for(client.uaclient.browse(params), timeout=_BROWSE_PAGE_TIMEOUT)
     except Exception as exc:
         logger.warning("browse: first page failed/timed out for %s: %s", node.nodeid, exc)
-        return [], True
+        raise BrowseError(str(exc) or f"no answer within {_BROWSE_PAGE_TIMEOUT} s") from exc
+    status = getattr(results[0], "StatusCode", None)
+    if status is not None and not status.is_good():
+        logger.warning("browse: server answered %s for %s", status.name, node.nodeid)
+        raise BrowseError(f"the server answered {status.name}")
 
     refs = list(results[0].References)
     cp = results[0].ContinuationPoint
@@ -394,23 +410,24 @@ async def get_children_full(
 ) -> tuple[list[NodeInfo], bool]:
     """Like get_children, but also reports whether the result is truncated
     (folder has more children than the page cap could retrieve)."""
-    client = await _resolve_browse_client(client_manager, server_id)
-    if client is None:
-        return [], False
-    if node_id is None:
-        parent = client.nodes.objects
-    else:
-        parent = client.get_node(node_id)
-    try:
-        return await _children_bulk(client, parent, server_id, parent_path, include_value=include_value)
-    except Exception as exc:
-        logger.warning(
-            "bulk browse failed server=%s node=%s (%s) — falling back to per-node reads",
-            server_id, node_id, exc,
-        )
-        discard = getattr(client_manager, "discard_browse_client", None)
-        if discard:
-            discard(server_id)
+    discard = getattr(client_manager, "discard_browse_client", None)
+    for attempt in (1, 2):
+        client = await _resolve_browse_client(client_manager, server_id)
+        if client is None:
+            raise BrowseError("the server is not connected")
+        parent = client.nodes.objects if node_id is None else client.get_node(node_id)
+        try:
+            return await _children_bulk(client, parent, server_id, parent_path, include_value=include_value)
+        except Exception as exc:
+            # A dead browse session (connection lost meanwhile) or a stuck one: drop it,
+            # the second attempt connects a fresh one
+            logger.warning("bulk browse failed server=%s node=%s (attempt %d): %s",
+                           server_id, node_id, attempt, exc)
+            if discard:
+                discard(server_id)
+            if attempt == 2 and isinstance(exc, BrowseError):
+                raise
+    # The connection works but the bulk read did not: one node at a time
     try:
         # Same page-capped Browse as the bulk path (not the unbounded
         # Node.get_children()) — a genuine bulk-read failure shouldn't fall
@@ -425,7 +442,7 @@ async def get_children_full(
         return infos, truncated
     except Exception as exc:
         logger.warning("browse error server=%s node=%s: %s", server_id, node_id, exc)
-        return [], False
+        raise BrowseError(str(exc) or type(exc).__name__) from exc
 
 
 async def _resolve_browse_client(client_manager, server_id: str):

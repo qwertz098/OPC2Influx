@@ -197,6 +197,10 @@ class OpcUaClientManager:
                     status.last_error = str(exc)
                 self._clients.pop(server_id, None)
                 self._node_cache.pop(server_id, None)
+                # The browse session to the same server is most likely dead too (PLC
+                # reboot, program download): without this the browser shows an empty
+                # tree until the app is restarted
+                self.discard_browse_client(server_id)
                 logger.warning("OPC UA session lost for %s: %s", server_id, exc)
                 return
 
