@@ -528,6 +528,9 @@ tr[id^="edit-"]:empty { display: none; }
 .input-invalid { border-color: var(--err, #d33) !important; }
 .chart-wrap { position: relative; }
 .y-axis-ctl { position: absolute; z-index: 5; display: flex; align-items: center; height: 22px; }
+/* display:flex above would override the hidden attribute: the right axis fields
+   stayed on screen after the last right-axis signal was removed */
+.y-axis-ctl[hidden] { display: none; }
 .y-axis-inp {
   width: 100%; height: 22px; padding: 0 4px; font-size: 12px; text-align: right;
   border-color: transparent; background: transparent; color: var(--muted); cursor: pointer;
